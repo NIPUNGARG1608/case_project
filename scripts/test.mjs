@@ -56,3 +56,19 @@ try{
 }finally{globalThis.fetch=nativeFetch;}
 console.log("PASS: federated search, document extraction, multiple rounds, >5 precedents, source IDs, case accumulation, signed user-bound continuation, and rate-limit retry without repeat searches.");
 
+let docCalls=0,decisionCalls=0,networkCalls=0;
+globalThis.fetch=async(url,opts)=>{const host=new URL(url).hostname,body=JSON.parse(opts.body),name=body.response_format.json_schema.name,input=JSON.parse(body.messages[1].content);
+ assert.equal(host,"api.groq.com");networkCalls++;
+ let content;
+ if(name==="document_read"){docCalls++;assert.ok(input.units[0].id.startsWith("D"));content={summary:"Two-stage pilot",decision:"Whether to pilot",objectives:["Reduce cost"],constraints:["No capex"],claims:[{observation:"Usage is low",documents:[input.units[0].id,"D999"]}],solution_elements:[{observation:"Pool capacity",documents:[input.units[0].id]}],gaps:[],frameworks:[]};}
+ else if(name==="case_decision"){decisionCalls++;assert.equal(input.brief.mode,"review");assert.equal(input.document_notes.length,2);content={decision_question:"Pilot?",executive_recommendation:{observation:"Test pilot",basis:"proposal",documents:["D1","D999"],evidence:["S999"]},root_causes:[],alternatives:[],implementation:[],risks:[],frameworks:[{name:"Real options analysis",domain:"finance",reason:"Uncertainty",application:"Stage investment",output:"Decision gate",limitations:"No actual data",evidence:["S999"],documents:["D2"]}],critique:[{claim:"Costs",verdict:"needs testing",gap:"No baseline",improvement:"Measure baseline",evidence:[],documents:["D1"]}],assumptions:["No baseline"],validation:["Test pilot"]};}
+ else throw Error("Unexpected model call "+name);
+ return new Response(JSON.stringify({choices:[{finish_reason:"stop",message:{content:JSON.stringify(content)}}]}))};
+try{
+ let doc=await (await post({mode:"review",problem:"Review the logistics pilot",documents:[{name:"deck.pptx",format:"pptx",units:[{label:"Slide 1",text:"A".repeat(4000)},{label:"Slide 2",text:"B".repeat(4000)}]}]})).json();
+ assert.equal(doc.reading.total,2);assert.equal(doc.reading.done,1);assert.deepEqual(doc.reading.notes[0].claims[0].documents,["D1"]);assert.equal(doc.coverage.rounds,0);
+ doc=await (await post({previous:doc})).json();assert.equal(doc.reading.done,2);assert.equal(docCalls,2);assert.equal(doc.coverage.rounds,0);
+ const decision=await (await post({previous:doc,action:"decision"})).json();assert.equal(decisionCalls,1);assert.equal(networkCalls,3);assert.equal(decision.decision.frameworks[0].name,"Real options analysis");assert.deepEqual(decision.decision.executive_recommendation.documents,["D1"]);assert.deepEqual(decision.decision.executive_recommendation.evidence,[]);assert.deepEqual(decision.decision.frameworks[0].documents,["D2"]);assert.equal(decision.decision.critique[0].verdict,"needs testing");
+ assert.equal((await post({mode:"solve",documents:[{name:"huge.txt",units:[{text:"X".repeat(48001)}]}]})).status,400);
+}finally{globalThis.fetch=nativeFetch}
+console.log("PASS: multi-part document interpretation, source ID checks, decision synthesis, dynamic frameworks, claim review, size limit, and no repeated searches.");
