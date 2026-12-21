@@ -1,0 +1,35 @@
+# Praxis — Business & Legal Intelligence
+
+Invite-only free beta. Thirteen source-linked precedents, mechanism search, legal and commercial context, evidence comparisons, rule-based stress tests, editable scenario models, and browser-isolated research workspaces. External results are discovery candidates, not verified precedents.
+
+## Deploy to Cloudflare Workers
+
+This is an independent Cloudflare Worker, not a ChatGPT Site. Connect this GitHub repository via Workers & Pages > Create application > Import a Git repository. Select main and repository root. Use Worker name **praxis-intelligence** (must match wrangler.jsonc). Build command can be left empty because Wrangler invokes npm run build; deployment command: npx wrangler deploy. No paid plan is required to try within free-tier limits. The D1 binding DB is declared for automatic resource provisioning. If provisioning fails, create a D1 database named praxis-beta in the dashboard, copy its database ID into wrangler.jsonc under d1_databases, and redeploy. The app creates both tables on its first authenticated database request.
+
+After deployment, use Worker Settings > Variables and Secrets. Never commit actual values.
+
+| Name | Type | Value / role |
+|---|---|---|
+| BETA_ACCESS_CODE | Secret | Generate a unique random code of 20+ characters. Required for private beta; no access until configured. |
+| OPENALEX_API_KEY | Secret | Your OpenAlex key (free allowance). |
+| SEC_CONTACT_EMAIL | Text or Secret | Public-project contact sent as SEC request User-Agent. |
+| EXA_API_KEY | Secret | Your Exa key; never expose it. |
+| EXA_MONTHLY_LIMIT | Text | Leave unset/0 until verified credit balance and spending controls; then choose a low limit, e.g. 30. |
+| BRAVE_API_KEY | Secret | Optional; leave unset. |
+| BRAVE_MONTHLY_LIMIT | Text | Leave unset/0 unless deliberately enabled. |
+
+The global D1 usage cap is enforced per provider and UTC month, with default maxima of OpenAlex 150, GDELT 150, SEC 100, and Exa/Brave disabled until a positive cap is explicitly configured. These caps are not substitutes for provider billing controls. External provider calls are not activated or tested by committing this repository. SEC search matches US company ticker/name and links to filings; it does not search filing text. GDELT does not require an API key but is subject to provider availability. All-available search combines configured news, scholarly and web discovery providers; SEC company lookup is separate. OpenAlex metadata are reusable; Brave/Exa responses are discovery-only and not persisted by the app. Review provider licenses before expansion.
+
+## Local development
+
+Node.js 24+, no runtime npm dependencies. 
+```sh
+npm run build
+npm test
+npm run dev
+```
+Open http://127.0.0.1:4173 from your own machine. Local access code defaults to local-development-only-code, which is never accepted by production unless explicitly misconfigured. The local SQLite database is in memory.
+
+## Privacy and limitations
+
+A long private invite code signs a per-browser session cookie. This is not a production account or team system; sessions expire after 30 days, and clearing cookies or changing the code may unlink hosted workspaces. Export important work before doing so. Do not use on a shared browser or for confidential matters. We do not claim complete historical or legal coverage. Dedicated judgment search, automated extraction, semantic retrieval, current authority checks, and AI generation are future work. Consult original sources and a qualified professional before relying on legal conclusions.
