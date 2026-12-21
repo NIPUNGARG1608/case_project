@@ -19,7 +19,7 @@ async function identity(r,e){
  if(!m||Number(m[2])<Math.floor(Date.now()/1000))return null;
  return await crypto.subtle.verify("HMAC",await keyFor(e),unhex(m[3]),encoder.encode(m[1]+"."+m[2]))?m[1]:null;
 }
-const LOGIN_HTML=`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Praxis - Private beta</title><link rel="stylesheet" href="/style.css"><body style="background:#f2f5f3"><main style="max-width:480px;margin:12vh auto;padding:20px"><section class="panel" style="padding:32px"><h1>Praxis.</h1><p>Business &amp; Legal Intelligence</p><p>Enter your private beta access code to open the research workspace.</p><form method="post" action="/auth/login"><div class="field"><label for="code">Access code</label><input type="password" name="code" id="code" required maxlength="256" autocomplete="current-password"></div><button class="primary" style="margin-top:16px" type="submit">Open workspace</button></form><p class="small" style="margin-top:20px">Invite-only beta. Workspaces belong to this browser session.</p></section></main></body></html>`;
+const LOGIN_HTML=`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Praxis \u2014 Private beta</title><link rel="stylesheet" href="/style.css"><body style="background:#f2f5f3"><main style="max-width:480px;margin:12vh auto;padding:20px"><section class="panel" style="padding:32px"><h1>Praxis.</h1><p>Business &amp; Legal Intelligence</p><p>Enter your private beta access code to open the research workspace.</p><form method="post" action="/auth/login"><div class="field"><label for="code">Access code</label><input type="password" name="code" id="code" required maxlength="256" autocomplete="current-password"></div><button class="primary" style="margin-top:16px" type="submit">Open workspace</button></form><p class="small" style="margin-top:20px">Invite-only beta. Workspaces belong to this browser session.</p></section></main></body></html>`;
 const page=(html,status=200)=>new Response(html,{status,headers:{"Content-Type":"text/html;charset=utf-8","Cache-Control":"no-store","Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'","X-Content-Type-Options":"nosniff"}});
 const redirect=(location,cookie)=>new Response(null,{status:303,headers:{Location:location,"Set-Cookie":cookie,"Cache-Control":"no-store"}});
 const sameOrigin=(r,u)=>r.headers.get("origin")===u.origin;
@@ -71,7 +71,7 @@ async function research(provider,q,env){
  }else if(provider==="gdelt"){
   const u=new URL("https://api.gdeltproject.org/api/v2/doc/doc");u.searchParams.set("query",q);u.searchParams.set("mode","ArtList");u.searchParams.set("format","json");u.searchParams.set("maxrecords","10");u.searchParams.set("sort","HybridRel");
   d=await retrieve(u);
-  results=(d.articles||[]).map(x=>({title:x.title,date:x.seendate,source:"GDELT Project � "+(x.domain||""),url:x.url,saveable:true}));
+  results=(d.articles||[]).map(x=>({title:x.title,date:x.seendate,source:"GDELT Project \u00b7 "+(x.domain||""),url:x.url,saveable:true}));
  }else if(provider==="exa"){
   d=await retrieve("https://api.exa.ai/search",{method:"POST",headers:{"Content-Type":"application/json","x-api-key":env.EXA_API_KEY},body:JSON.stringify({query:q,type:"lite",numResults:8})});
   results=(d.results||[]).map(x=>({title:x.title,date:x.publishedDate,source:"Exa discovery",url:x.url,saveable:false}));
@@ -86,7 +86,7 @@ async function research(provider,q,env){
   const list=await retrieve("https://www.sec.gov/files/company_tickers.json",{headers});
   const query=q.toLowerCase().trim();
   const matches=Object.values(list).filter(x=>x.ticker?.toLowerCase()===query||x.title?.toLowerCase().includes(query)).slice(0,8);
-  results=matches.map(x=>({title:x.title+" ("+x.ticker+") - SEC filings",url:"https://www.sec.gov/edgar/browse/?CIK="+x.cik_str,source:"SEC EDGAR company index",saveable:true}));
+  results=matches.map(x=>({title:x.title+" ("+x.ticker+") \u2014 SEC filings",url:"https://www.sec.gov/edgar/browse/?CIK="+x.cik_str,source:"SEC EDGAR company index",saveable:true}));
  }
  return results.map(x=>({title:clean(x.title,350),date:clean(x.date,60),source:clean(x.source,150),url:safeUrl(x.url),saveable:x.saveable===true})).filter(x=>x.url&&x.title).slice(0,10);
 }

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {Script} from "node:vm";
 import {DatabaseSync} from "node:sqlite";
 import worker from "../dist/server/index.js";
 const db=new DatabaseSync(":memory:");
@@ -14,6 +15,7 @@ r=await login(env.BETA_ACCESS_CODE);assert.equal(r.status,303);const cookie=r.he
 const other=(await login(env.BETA_ACCESS_CODE)).headers.get("set-cookie").split(";")[0];assert.notEqual(cookie,other);
 assert.equal((await call("/api/records",{},cookie.slice(0,-1)+(cookie.endsWith("a")?"b":"a"))).status,401);
 r=await call("/",{},cookie);assert.equal(r.status,200);assert.match(await r.text(),/Praxis/);
+r=await call("/app.js",{},cookie);assert.equal(r.status,200);const clientScript=await r.text();assert.doesNotThrow(()=>new Script(clientScript));assert.equal(/[^\x00-\x7F]/.test(clientScript),false);
 r=await call("/api/records",{},cookie);const data=await r.json();assert.equal(data.records.length,13);assert.equal(new Set(data.records.map(r=>r.id)).size,13);assert.ok(data.records.every(r=>r.url.startsWith("https://")));
 r=await call("/api/workspace",{method:"PUT",body:JSON.stringify({saved:["amul","invalid"],title:"Test",notes:"note",evidence:[]})},cookie);assert.equal(r.status,200);
 assert.deepEqual((await (await call("/api/workspace",{},cookie)).json()).data.saved,["amul"]);
@@ -53,3 +55,4 @@ try{
  r=await post({previous:partial});assert.equal(r.status,200);const deeper=await r.json();assert.equal(exaCalls,callsBefore);assert.equal(extractCalls,extractBefore);assert.equal(deeper.coverage.rounds,2);assert.equal(deeper.coverage.sources,22);assert.ok(deeper.report.cases.length>result.report.cases.length);assert.equal(deeper.pendingIds.length,0);assert.ok(deeper.sources.every(s=>s.analyzed));assert.ok(new Set(deeper.candidates.map(s=>s.url)).size===deeper.candidates.length);
 }finally{globalThis.fetch=nativeFetch;}
 console.log("PASS: federated search, document extraction, multiple rounds, >5 precedents, source IDs, case accumulation, signed user-bound continuation, and rate-limit retry without repeat searches.");
+
