@@ -72,3 +72,13 @@ try{
  assert.equal((await post({mode:"solve",documents:[{name:"huge.txt",units:[{text:"X".repeat(48001)}]}]})).status,400);
 }finally{globalThis.fetch=nativeFetch}
 console.log("PASS: multi-part document interpretation, source ID checks, decision synthesis, dynamic frameworks, claim review, size limit, and no repeated searches.");
+const {createContext}=await import("node:vm"),{readFileSync}=await import("node:fs");
+const uiContext=createContext({state:{page:"other"},window:{scrollTo(){}},wrap(html){uiContext.html=html},$:()=>({addEventListener(){}}),$$:()=>[],esc:x=>String(x??""),safe:x=>String(x??"")});
+const uiCode=readFileSync(new URL("../src/research-ui.js",import.meta.url),"utf8");
+new Script(uiCode).runInContext(uiContext);
+new Script('researchState.files=[{name:"test-grocery.pptx"}];researchState.brief.problem="Old case";researchState.data={brief:{mode:"solve",problem:"Old case"},document:{files:[{name:"test-grocery.pptx"}]},coverage:{},sources:[],errors:[]};researchPage();').runInContext(uiContext);
+assert.match(uiContext.html,/test-grocery\.pptx/);assert.match(uiContext.html,/New case/);assert.doesNotMatch(uiContext.html,/id="caseFiles"/);assert.doesNotMatch(uiContext.html,/id="investigationForm"/);
+assert.equal(new Script('resetCase(true); JSON.stringify([researchState.data,researchState.files.length,researchState.brief.problem])').runInContext(uiContext),'[null,1,"Old case"]');
+assert.equal(new Script('researchState.data={};resetCase();JSON.stringify([researchState.data,researchState.files.length,researchState.brief.problem,researchState.brief.recommendation,researchState.brief.region,researchState.brief.period])').runInContext(uiContext),'[null,0,"","","",""]');
+console.log("PASS: explicit case isolation, immutable result inputs, edit invalidation, and new-case reset.");
+
