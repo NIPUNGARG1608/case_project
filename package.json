@@ -1,0 +1,7 @@
+{
+  "name": "praxis-intelligence",
+  "private": true,
+  "type": "module",
+  "scripts": {"build":"node scripts/build.mjs","dev":"node scripts/dev.mjs","test":"node scripts/test.mjs","deploy":"npx wrangler deploy"},
+  "engines": {"node": ">=24"}
+}

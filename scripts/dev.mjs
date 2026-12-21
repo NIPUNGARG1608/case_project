@@ -1,0 +1,10 @@
+import http from "node:http";
+import {DatabaseSync} from "node:sqlite";
+import {readFileSync} from "node:fs";
+import worker from "../dist/server/index.js";
+const db=new DatabaseSync(":memory:");
+db.exec(readFileSync(new URL("../drizzle/0000_workspace_usage.sql",import.meta.url),"utf8"));
+const DB={prepare(sql){return {bind(...args){return {first:async()=>db.prepare(sql).get(...args)||null,run:async()=>db.prepare(sql).run(...args)}}}}};
+const access=process.env.BETA_ACCESS_CODE||"local-development-only-code";
+const server=http.createServer(async(req,res)=>{try{let parts=[];for await(const chunk of req)parts.push(chunk);let headers=new Headers(req.headers);const r=await worker.fetch(new Request("http://127.0.0.1:4173"+req.url,{method:req.method,headers,...(["GET","HEAD"].includes(req.method)?{}:{body:Buffer.concat(parts)})}),{...process.env,BETA_ACCESS_CODE:access,DB});res.writeHead(r.status,Object.fromEntries(r.headers));res.end(Buffer.from(await r.arrayBuffer()));}catch(e){res.writeHead(500);res.end("Local server error");}});
+server.listen(4173,"127.0.0.1",()=>console.log("Local: http://127.0.0.1:4173 (default development access code: local-development-only-code)"));
