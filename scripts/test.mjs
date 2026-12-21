@@ -82,3 +82,6 @@ assert.equal(new Script('resetCase(true); JSON.stringify([researchState.data,res
 assert.equal(new Script('researchState.data={};resetCase();JSON.stringify([researchState.data,researchState.files.length,researchState.brief.problem,researchState.brief.recommendation,researchState.brief.region,researchState.brief.period])').runInContext(uiContext),'[null,0,"","","",""]');
 console.log("PASS: explicit case isolation, immutable result inputs, edit invalidation, and new-case reset.");
 
+new Script('state.integrations={groq:true};researchPage();').runInContext(uiContext);
+assert.match(uiContext.html,/Clear draft/);assert.match(uiContext.html,/id="caseFiles"/);assert.doesNotMatch(uiContext.html,/test-grocery\.pptx/);
+console.log("PASS: fresh draft rendering and all interaction bindings.");
