@@ -5,7 +5,7 @@ const clean=(x,max=300)=>String(x??"").slice(0,max);
 const providers={
  openalex:{limit:150,ready:()=>true},gdelt:{limit:150,ready:()=>true},
  exa:{limit:400,ready:e=>!!e.EXA_API_KEY && Number(e.EXA_MONTHLY_LIMIT)>0},brave:{limit:500,ready:e=>!!e.BRAVE_API_KEY && Number(e.BRAVE_MONTHLY_LIMIT)>0},
- sec:{limit:100,ready:e=>!!e.SEC_CONTACT_EMAIL}
+ sec:{limit:100,ready:e=>!!e.SEC_CONTACT_EMAIL},groq:{limit:100,ready:e=>!!e.GROQ_API_KEY && Number(e.GROQ_MONTHLY_LIMIT)>0}
 };
 const encoder=new TextEncoder();
 const hex=bytes=>Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,"0")).join("");
@@ -47,8 +47,12 @@ async function reserve(env,provider){
  const period=new Date().toISOString().slice(0,7);
  const original=providers[provider].limit;
  const requested=Number(env[provider.toUpperCase()+"_MONTHLY_LIMIT"]);
- const cap=Number.isFinite(requested)&&requested>=0?Math.min(original,Math.floor(requested)):(["exa","brave"].includes(provider)?0:original);
+ const cap=Number.isFinite(requested)&&requested>=0?Math.min(original,Math.floor(requested)):(["exa","brave","groq"].includes(provider)?0:original);
  if(cap===0)return false;
+ if(provider==="groq"){
+  const day=new Date().toISOString().slice(0,10),daily=await env.DB.prepare("INSERT INTO usage(provider,period,count) VALUES(?,?,1) ON CONFLICT(provider,period) DO UPDATE SET count=count+1 WHERE count < ? RETURNING count").bind(provider,day,16).first();
+  if(!daily)return false;
+ }
  const result=await env.DB.prepare("INSERT INTO usage(provider,period,count) VALUES(?,?,1) ON CONFLICT(provider,period) DO UPDATE SET count=count+1 WHERE count < ? RETURNING count").bind(provider,period,cap).first();
  return !!result;
 }
@@ -69,7 +73,7 @@ async function research(provider,q,env){
   d=await retrieve(u);
   results=(d.articles||[]).map(x=>({title:x.title,date:x.seendate,source:"GDELT Project · "+(x.domain||""),url:x.url,saveable:true}));
  }else if(provider==="exa"){
-  d=await retrieve("https://api.exa.ai/search",{method:"POST",headers:{"Content-Type":"application/json","x-api-key":env.EXA_API_KEY},body:JSON.stringify({query:q,type:"auto",numResults:8})});
+  d=await retrieve("https://api.exa.ai/search",{method:"POST",headers:{"Content-Type":"application/json","x-api-key":env.EXA_API_KEY},body:JSON.stringify({query:q,type:"lite",numResults:8})});
   results=(d.results||[]).map(x=>({title:x.title,date:x.publishedDate,source:"Exa discovery",url:x.url,saveable:false}));
  }else if(provider==="brave"){
   const u=new URL("https://api.search.brave.com/res/v1/web/search");u.searchParams.set("q",q);u.searchParams.set("count","8");
@@ -106,6 +110,7 @@ export default {
    if(p==="/app.js")return new Response(APP,{headers:{"Content-Type":"text/javascript;charset=utf-8","X-Content-Type-Options":"nosniff"}});
    if(p==="/api/records"&&method==="GET")return json({records:RECORDS});
    if(p==="/api/integrations"&&method==="GET")return json(Object.fromEntries(Object.entries(providers).map(([k,v])=>[k,v.ready(env)])));
+   if(p==="/api/investigate"&&method==="POST")return await investigate(request,env,u);
    if(p==="/api/workspace"){
     if(!await ensureSchema(env))return method==="GET"?json({available:false,data:null}):json({error:"Cloud workspace unavailable; device-local save retained."},503);
     if(method==="GET"){let row=await env.DB.prepare("SELECT data FROM workspaces WHERE user_id=?").bind(user).first();return json({available:true,data:row?JSON.parse(row.data):null})}
@@ -119,9 +124,9 @@ export default {
    }
    if(p==="/api/research"&&method==="GET"){
     const provider=u.searchParams.get("provider")||"",q=(u.searchParams.get("q")||"").trim();
-    if((provider!=="all"&&!Object.hasOwn(providers,provider))||q.length<3||q.length>180)return json({error:"Choose a provider and enter a 3-180 character query."},400);
+    if((provider!=="all"&&!Object.hasOwn(providers,provider))||provider==="groq"||q.length<3||q.length>180)return json({error:"Choose a provider and enter a 3-180 character query."},400);
     if(provider==="all"){
-     const enabled=Object.keys(providers).filter(k=>providers[k].ready(env)&&k!=="sec");
+     const enabled=Object.keys(providers).filter(k=>providers[k].ready(env)&&k!=="sec"&&k!=="groq");
      const groups=await Promise.all(enabled.map(async k=>{try{if(!await reserve(env,k))return {provider:k,error:"Usage limit reached or database unavailable",results:[]};return {provider:k,results:await research(k,q,env)}}catch(e){return {provider:k,error:clean(e.message,200),results:[]}}}));
      const seen=new Set(),results=groups.flatMap(g=>g.results).filter(r=>!seen.has(r.url)&&seen.add(r.url));
      return json({provider:"all",results,errors:groups.filter(g=>g.error).map(({provider,error})=>({provider,error}))});
