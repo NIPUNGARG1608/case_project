@@ -15,15 +15,48 @@ const namekey=q=>qkey(q).replace(/\b(inc|ltd|llc|corporation|limited|company)\b/
 function urlkey(raw){try{const u=new URL(raw);u.hash="";for(const k of [...u.searchParams.keys()])if(/^utm_|^(fbclid|gclid|ref|source)$/i.test(k))u.searchParams.delete(k);u.searchParams.sort();return u.hostname.toLowerCase().replace(/^www\./,"")+u.pathname.replace(/\/$/,"")+u.search}catch{return ""}}
 const ckey=x=>x?.key||urlkey(x?.url);
 function publicUrl(raw){const url=safeUrl(raw);if(!url)return "";try{const u=new URL(url),h=u.hostname.toLowerCase();if(u.username||u.password||u.port||!h.includes(".")||h.endsWith(".local")||h.endsWith(".internal")||/^\d+(\.\d+){3}$/.test(h)||h.includes(":"))return "";return url}catch{return ""}}
+function validDocumentNote(value,schema){
+ if(schema.type==="string")return typeof value==="string";
+ if(schema.type==="array")return Array.isArray(value)&&value.every(v=>validDocumentNote(v,schema.items));
+ return !!value&&typeof value==="object"&&!Array.isArray(value)&&Object.entries(schema.properties).every(([k,v])=>validDocumentNote(value[k],v));
+}
 async function groq(env,system,input,name,schema,maxTokens){
  if(!providers.groq.ready(env))throw Error("Groq is not configured or enabled.");
- if(!await reserve(env,"groq"))throw Error("AI safety quota reached. Continue after the quota resets; discovered evidence is retained in this tab.");
- const r=await fetch("https://api.groq.com/openai/v1/chat/completions",{method:"POST",headers:{Authorization:"Bearer "+env.GROQ_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({model:"openai/gpt-oss-120b",messages:[{role:"system",content:system},{role:"user",content:JSON.stringify(input)}],reasoning_effort:"low",max_completion_tokens:maxTokens,temperature:0.2,response_format:{type:"json_schema",json_schema:{name,strict:true,schema}}}),signal:AbortSignal.timeout(26000)});
- if(r.status===429){const e=Error("Groq free-tier rate limit reached. Your gathered sources are retained; retry analysis after about a minute.");e.rate=true;throw e}
- if(!r.ok)throw Error("Groq returned HTTP "+r.status+". Check model access and free-tier limits.");
- const d=await r.json(),answer=d.choices?.[0]?.message?.content;
- if(!answer||d.choices?.[0]?.finish_reason==="length")throw Error("The analysis exceeded this model's output budget. Retry the smaller batch retained by Praxis.");
- try{return JSON.parse(answer)}catch{throw Error("AI response was not valid JSON; evidence is still available.")}
+ const reading=name==="document_read";
+ for(let attempt=0;attempt<(reading?2:1);attempt++){
+  if(!await reserve(env,"groq"))throw Error("Praxis AI quota reached. Progress is retained in this tab.");
+  const payload={model:"openai/gpt-oss-120b",messages:[{role:"system",content:system},{role:"user",content:JSON.stringify(input)}],reasoning_effort:"low",max_completion_tokens:maxTokens,temperature:0.2,response_format:{type:"json_schema",json_schema:{name,strict:true,schema}}};
+  if(attempt){
+   payload.response_format={type:"json_object"};
+   payload.messages[0].content+=" Return only one concise JSON object matching this schema. Use empty arrays for missing data. "+JSON.stringify(schema);
+   payload.max_completion_tokens=2100;
+   delete payload.reasoning_effort;
+  }
+  const r=await fetch("https://api.groq.com/openai/v1/chat/completions",{method:"POST",headers:{Authorization:"Bearer "+env.GROQ_API_KEY,"Content-Type":"application/json"},body:JSON.stringify(payload),signal:AbortSignal.timeout(26000)});
+  if(!r.ok){
+   const detail=(await r.json().catch(()=>null))?.error;
+   // Never return provider messages, failed generations or user text to the client.
+   const reason=[detail?.code,detail?.message].join(" ");
+   if(r.status===429)throw Object.assign(Error("Groq rate limit reached. Progress is saved in this tab. Wait before resuming."),{rate:true});
+   if(r.status===401||r.status===403||/model_not_found|model_decommissioned|model_permission_blocked/i.test(reason))throw Error("Groq rejected access (HTTP "+r.status+"). The owner should check the API key and model permissions.");
+   if(r.status===413||r.status===400&&/context.length|context.window|too (many tokens|large|long)|maximum context|token limit/i.test(reason))throw Object.assign(Error("Groq rejected the input size (HTTP "+r.status+")."),{split:true});
+   if(r.status===400){
+    if(/content_filter|safety policy|policy violation/i.test(reason))throw Error("Groq declined this request under its content policy.");
+    if(reading&&!attempt)continue;
+    const category=/json|schema|response_format/i.test(reason)?"response format":/invalid.*parameter/i.test(reason)?"request parameter":"request";
+    throw Error("Groq rejected the "+category+" (HTTP 400)."+(reading?" Both reading formats failed. This part is saved for Resume reading.":""));
+   }
+   throw Error("Groq returned HTTP "+r.status+". Progress is retained in this tab.");
+  }
+  const d=await r.json(),choice=d.choices?.[0];
+  if(choice?.message?.refusal||choice?.finish_reason==="content_filter")throw Error("Groq declined this request.");
+  let parsed;
+  try{parsed=JSON.parse(choice?.message?.content)}catch{}
+  if(choice?.finish_reason!=="length"&&parsed&&(!reading||validDocumentNote(parsed,schema)&&[parsed.summary,parsed.decision].some(v=>v.trim())))return parsed;
+  if(reading&&!attempt)continue;
+  if(choice?.finish_reason==="length")throw Object.assign(Error("The analysis exceeded the output budget."),{split:reading});
+  throw Error("Groq returned incomplete analysis. Progress is retained in this tab.");
+ }
 }
 function candidate(x,provider,query,kind="web excerpt"){
  const url=publicUrl(x.url),title=txt(x.title,260);if(!url||!title)return null;

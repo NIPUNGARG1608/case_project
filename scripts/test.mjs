@@ -85,3 +85,28 @@ console.log("PASS: explicit case isolation, immutable result inputs, edit invali
 new Script('state.integrations={groq:true};researchPage();').runInContext(uiContext);
 assert.match(uiContext.html,/Clear draft/);assert.match(uiContext.html,/id="caseFiles"/);assert.doesNotMatch(uiContext.html,/test-grocery\.pptx/);
 console.log("PASS: fresh draft rendering and all interaction bindings.");
+
+const readingFixture={mode:"solve",documents:[{name:"sample.txt",units:[{label:"Page 1",text:"A".repeat(2500)+"B".repeat(2500)}]}]};
+const goodNote={summary:"Submitted material",decision:"Choose a response",objectives:[],constraints:[],claims:[],solution_elements:[],gaps:[],frameworks:[]};
+let queue=[],attempts=[];
+globalThis.fetch=async(url,opts)=>{
+ const b=JSON.parse(opts.body);attempts.push([b.response_format.type,JSON.parse(b.messages[1].content).units[0].text]);
+ const next=queue.shift();assert.ok(next);
+ return next.status?new Response(JSON.stringify({error:{message:next.message}}),{status:next.status}):Response.json({choices:[{finish_reason:"stop",message:{content:JSON.stringify(next)}}]});
+};
+try{
+ const bad={status:400,message:"json_validate_failed PRIVATE_TEXT"};
+ queue=[bad,goodNote];
+ let value=await (await post(readingFixture)).json();
+ assert.equal(value.reading.done,1);assert.deepEqual(attempts.map(x=>x[0]),["json_schema","json_object"]);assert.deepEqual(value.errors,[]);
+ attempts=[];queue=[{status:400,message:"context_length_exceeded"},goodNote,goodNote];
+ value=await (await post(readingFixture)).json();assert.equal(value.reading.total,2);assert.equal(value.reading.done,1);
+ value=await (await post({previous:value})).json();assert.equal(value.reading.done,2);
+ assert.equal(attempts[1][1]+attempts[2][1],readingFixture.documents[0].units[0].text);
+ for(const failure of [bad,{}]){
+  queue=[bad,failure];value=await (await post(readingFixture)).json();assert.equal(value.reading.done,0);assert.ok(value.errors.length);assert.doesNotMatch(JSON.stringify(value.errors),/PRIVATE_TEXT|free-tier/);
+ }
+ attempts=[];queue=[{status:429,message:"rate limit"}];value=await (await post(readingFixture)).json();assert.equal(value.retryAfter,60);assert.equal(attempts.length,1);
+ queue=[goodNote];value=await (await post({previous:value})).json();assert.equal(value.reading.done,1);
+}finally{globalThis.fetch=nativeFetch}
+console.log("PASS: document HTTP 400 fallback, split and resume without lost text, malformed responses, private error redaction and 429 handling.");
