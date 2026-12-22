@@ -61,14 +61,14 @@ globalThis.fetch=async(url,opts)=>{const host=new URL(url).hostname,body=JSON.pa
  assert.equal(host,"api.groq.com");networkCalls++;
  let content;
  if(name==="document_read"){docCalls++;assert.ok(input.units[0].id.startsWith("D"));content={summary:"Two-stage pilot",decision:"Whether to pilot",objectives:["Reduce cost"],constraints:["No capex"],claims:[{observation:"Usage is low",documents:[input.units[0].id,"D999"]}],solution_elements:[{observation:"Pool capacity",documents:[input.units[0].id]}],gaps:[],frameworks:[]};}
- else if(name==="case_decision"){decisionCalls++;assert.equal(input.brief.mode,"review");assert.equal(input.document_notes.length,2);content={decision_question:"Pilot?",executive_recommendation:{observation:"Test pilot",basis:"proposal",documents:["D1","D999"],evidence:["S999"]},root_causes:[],alternatives:[],implementation:[],risks:[],frameworks:[{name:"Real options analysis",domain:"finance",reason:"Uncertainty",application:"Stage investment",output:"Decision gate",limitations:"No actual data",evidence:["S999"],documents:["D2"]}],critique:[{claim:"Costs",verdict:"needs testing",gap:"No baseline",improvement:"Measure baseline",evidence:[],documents:["D1"]}],assumptions:["No baseline"],validation:["Test pilot"]};}
+ else if(name==="case_decision"){decisionCalls++;assert.equal(input.original_material.units[1].text.length,4000);assert.equal(input.brief.mode,"review");assert.equal(input.document_notes.length,2);content={decision_question:"Pilot?",executive_recommendation:{observation:"Test pilot",basis:"proposal",documents:["D1","D999"],evidence:["S999"]},root_causes:[],alternatives:[],implementation:[],risks:[],frameworks:[{name:"Real options analysis",domain:"finance",reason:"Uncertainty",application:"Stage investment",output:"Decision gate",limitations:"No actual data",evidence:["S999"],documents:["D2"]}],critique:[{claim:"Costs",verdict:"supported",gap:"No baseline",improvement:"Measure baseline",evidence:[],documents:["D1"]}],assumptions:["No baseline"],validation:["Test pilot"]};}
  else throw Error("Unexpected model call "+name);
  return new Response(JSON.stringify({choices:[{finish_reason:"stop",message:{content:JSON.stringify(content)}}]}))};
 try{
  let doc=await (await post({mode:"review",problem:"Review the logistics pilot",documents:[{name:"deck.pptx",format:"pptx",units:[{label:"Slide 1",text:"A".repeat(4000)},{label:"Slide 2",text:"B".repeat(4000)}]}]})).json();
  assert.equal(doc.reading.total,2);assert.equal(doc.reading.done,1);assert.deepEqual(doc.reading.notes[0].claims[0].documents,["D1"]);assert.equal(doc.coverage.rounds,0);
  doc=await (await post({previous:doc})).json();assert.equal(doc.reading.done,2);assert.equal(docCalls,2);assert.equal(doc.coverage.rounds,0);
- const decision=await (await post({previous:doc,action:"decision"})).json();assert.equal(decisionCalls,1);assert.equal(networkCalls,3);assert.equal(decision.decision.frameworks[0].name,"Real options analysis");assert.deepEqual(decision.decision.executive_recommendation.documents,["D1"]);assert.deepEqual(decision.decision.executive_recommendation.evidence,[]);assert.deepEqual(decision.decision.frameworks[0].documents,["D2"]);assert.equal(decision.decision.critique[0].verdict,"needs testing");
+ const decision=await (await post({previous:doc,action:"decision"})).json();assert.equal(decisionCalls,1);assert.equal(networkCalls,3);assert.equal(decision.decision.frameworks[0].name,"Real options analysis");assert.deepEqual(decision.decision.executive_recommendation.documents,["D1"]);assert.deepEqual(decision.decision.executive_recommendation.evidence,[]);assert.deepEqual(decision.decision.frameworks[0].documents,["D2"]);assert.equal(decision.decision.critique[0].verdict,"Case material only");
  assert.equal((await post({mode:"solve",documents:[{name:"huge.txt",units:[{text:"X".repeat(48001)}]}]})).status,400);
 }finally{globalThis.fetch=nativeFetch}
 console.log("PASS: multi-part document interpretation, source ID checks, decision synthesis, dynamic frameworks, claim review, size limit, and no repeated searches.");
@@ -122,3 +122,18 @@ uiContext.api=async(path,opts)=>{
 await new Script('requestRound({problem:"test throttling"})').runInContext(uiContext);
 assert.equal(calls,2);assert.equal(waited,60000);
 console.log("PASS: one timed retry resumes a throttled document from the signed checkpoint.");
+
+const audit=createContext({});
+new Script(readFileSync(new URL("../src/investigate.js",import.meta.url),"utf8")+"\n"+readFileSync(new URL("../src/case-engine.js",import.meta.url),"utf8")).runInContext(audit);
+const fixture={brief:{problem:"Advise the committee"},document:{units:[{id:"D1",text:"RBI repo rate 5.5%. Reserve cover must not fall below 9 months. Guiding Questions\n1. Follow the Fed?\n• Test the hypothesis.\n2. 2022 versus 2026\n• Compare."}]}};
+audit.fixture=fixture;
+const material=audit.originalMaterial(fixture);
+assert.equal(material.questions.length,2);
+assert.match(material.units[0].text,/5\.5%/);
+const draft={executive_recommendation:{observation:"Raise repo by 25 bp to 6.75%. Set a floor of 9.5 months."},answers:[],calculations:[],constraint_checks:[],target_path:""};
+const flags=audit.checkDecision(draft,material,fixture.brief);
+assert.equal(flags.length,5);
+assert.match(flags.join(" "),/5\.75%/);
+const corrected={...draft,executive_recommendation:{observation:"Raise repo by 25 bp to 5.75%. Maintain at least 9 months. Compare 2022 with 2026."},answers:[{},{}],calculations:["5.5 + 0.25 = 5.75"]};
+assert.equal(audit.checkDecision(corrected,material,fixture.brief).length,0);
+console.log("PASS: original facts, rate arithmetic, reserve floor, missing comparison and question coverage.");
