@@ -10,30 +10,32 @@ const providers={
 const encoder=new TextEncoder();
 const hex=bytes=>Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,"0")).join("");
 const unhex=s=>Uint8Array.from(s.match(/../g)||[],b=>parseInt(b,16));
-const keyFor=e=>crypto.subtle.importKey("raw",encoder.encode(e.BETA_ACCESS_CODE),{name:"HMAC",hash:"SHA-256"},false,["sign","verify"]);
-const configured=e=>typeof e.BETA_ACCESS_CODE==="string"&&e.BETA_ACCESS_CODE.length>=20;
+async function keyFor(env){
+ // Preserve existing workspace IDs. The legacy secret is only a signing key.
+ let secret=env.SESSION_SECRET||env.BETA_ACCESS_CODE;
+ if(!secret||secret.length<20){
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS session_keys (id INTEGER PRIMARY KEY, secret TEXT NOT NULL)").bind().run();
+  await env.DB.prepare("INSERT OR IGNORE INTO session_keys(id,secret) VALUES(1,?)").bind(hex(crypto.getRandomValues(new Uint8Array(32)))).run();
+  secret=(await env.DB.prepare("SELECT secret FROM session_keys WHERE id=1").bind().first()).secret;
+ }
+ return crypto.subtle.importKey("raw",encoder.encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign","verify"]);
+}
 async function identity(r,e){
- if(!configured(e))return null;
+
  const token=(r.headers.get("cookie")||"").split(/;\s*/).find(c=>c.startsWith("praxis_session="))?.slice(15)||"";
  const m=token.match(/^([a-f0-9-]{36})\.(\d{10})\.([a-f0-9]{64})$/);
  if(!m||Number(m[2])<Math.floor(Date.now()/1000))return null;
  return await crypto.subtle.verify("HMAC",await keyFor(e),unhex(m[3]),encoder.encode(m[1]+"."+m[2]))?m[1]:null;
 }
-const LOGIN_HTML=`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Praxis \u2014 Private beta</title><link rel="stylesheet" href="/style.css"><body style="background:#f2f5f3"><main style="max-width:480px;margin:12vh auto;padding:20px"><section class="panel" style="padding:32px"><h1>Praxis.</h1><p>Business &amp; Legal Intelligence</p><p>Enter your private beta access code to open the research workspace.</p><form method="post" action="/auth/login"><div class="field"><label for="code">Access code</label><input type="password" name="code" id="code" required maxlength="256" autocomplete="current-password"></div><button class="primary" style="margin-top:16px" type="submit">Open workspace</button></form><p class="small" style="margin-top:20px">Invite-only beta. Workspaces belong to this browser session.</p></section></main></body></html>`;
-const page=(html,status=200)=>new Response(html,{status,headers:{"Content-Type":"text/html;charset=utf-8","Cache-Control":"no-store","Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'","X-Content-Type-Options":"nosniff"}});
-const redirect=(location,cookie)=>new Response(null,{status:303,headers:{Location:location,"Set-Cookie":cookie,"Cache-Control":"no-store"}});
 const sameOrigin=(r,u)=>r.headers.get("origin")===u.origin;
-async function authenticate(request,env,u){
- if(!configured(env))return page("<h1>Praxis is not configured yet.</h1><p>Set a private beta access code in the hosting dashboard.</p>",503);
- if(!sameOrigin(request,u))return json({error:"Cross-origin login denied."},403);
- if(!request.headers.get("content-type")?.startsWith("application/x-www-form-urlencoded"))return json({error:"Unsupported login format."},415);
- const body=await request.text();if(body.length>2048)return json({error:"Request too long."},413);
- const code=new URLSearchParams(body).get("code")||"";
- const key=await keyFor(env),a=await crypto.subtle.sign("HMAC",key,encoder.encode(code)),b=await crypto.subtle.sign("HMAC",key,encoder.encode(env.BETA_ACCESS_CODE));
- let diff=0;for(let i=0;i<32;i++)diff|=new Uint8Array(a)[i]^new Uint8Array(b)[i];
- if(diff!==0)return page(LOGIN_HTML.replace("Enter your private beta access code", "Incorrect code. Enter your private beta access code"),401);
- const payload=crypto.randomUUID()+"."+(Math.floor(Date.now()/1000)+2592000),sig=hex(await crypto.subtle.sign("HMAC",key,encoder.encode(payload)));
- return redirect("/","praxis_session="+payload+"."+sig+"; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000"+(u.protocol==="https:"?"; Secure":""));
+async function openStudio(env,u,user){
+ const response=page(HTML);
+ if(!user){
+  const payload=crypto.randomUUID()+"."+(Math.floor(Date.now()/1000)+2592000);
+  const sig=hex(await crypto.subtle.sign("HMAC",await keyFor(env),encoder.encode(payload)));
+  response.headers.set("Set-Cookie","praxis_session="+payload+"."+sig+"; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000"+(u.protocol==="https:"?"; Secure":""));
+ }
+ return response;
 }
 let schemaReady=false;
 async function ensureSchema(env){
@@ -106,11 +108,9 @@ export default {
   const u=new URL(request.url),p=u.pathname,method=request.method;
   try{
    if(p==="/style.css")return new Response(CSS,{headers:{"Content-Type":"text/css;charset=utf-8","X-Content-Type-Options":"nosniff"}});
-   if(p==="/auth/login"&&method==="POST")return authenticate(request,env,u);
-   if(p==="/auth/logout"&&method==="POST")return sameOrigin(request,u)?redirect("/","praxis_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0; Secure"):json({error:"Cross-origin logout denied."},403);
    const user=await identity(request,env);
-   if(p==="/"||p==="/index.html")return configured(env)?page(user?HTML:LOGIN_HTML):page("<h1>Praxis is being configured</h1><p>The owner must set BETA_ACCESS_CODE before opening this private beta.</p>",503);
-   if(!user)return json({error:"Private beta access required."},401);
+   if(p==="/"||p==="/index.html")return await openStudio(env,u,user);
+   if(!user&&p.startsWith("/api/"))return json({error:"Open Praxis in this browser and enable cookies to start a workspace."},401);
    if(p==="/app.js")return new Response(APP,{headers:{"Content-Type":"text/javascript;charset=utf-8","X-Content-Type-Options":"nosniff"}});
    if(p==="/api/records"&&method==="GET")return json({records:RECORDS});
    if(p==="/api/integrations"&&method==="GET")return json(Object.fromEntries(Object.entries(providers).map(([k,v])=>[k,v.ready(env)])));
@@ -145,3 +145,4 @@ export default {
  }
 };
 
+const page=(html,status=200)=>new Response(html,{status,headers:{"Content-Type":"text/html;charset=utf-8","Cache-Control":"no-store","Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'","X-Content-Type-Options":"nosniff"}});
