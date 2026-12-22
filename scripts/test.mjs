@@ -89,6 +89,7 @@ console.log("PASS: fresh draft rendering and all interaction bindings.");
 const readingFixture={mode:"solve",documents:[{name:"sample.txt",units:[{label:"Page 1",text:"A".repeat(2500)+"B".repeat(2500)}]}]};
 const goodNote={summary:"Submitted material",decision:"Choose a response",objectives:[],constraints:[],claims:[],solution_elements:[],gaps:[],frameworks:[]};
 let queue=[],attempts=[];
+for(const period of [new Date().toISOString().slice(0,7),new Date().toISOString().slice(0,10)])db.prepare("INSERT OR REPLACE INTO usage VALUES(?,?,?)").run("groq",period,101);
 globalThis.fetch=async(url,opts)=>{
  const b=JSON.parse(opts.body);attempts.push([b.response_format.type,JSON.parse(b.messages[1].content).units[0].text]);
  const next=queue.shift();assert.ok(next);

@@ -5,7 +5,7 @@ const clean=(x,max=300)=>String(x??"").slice(0,max);
 const providers={
  openalex:{limit:150,ready:()=>true},gdelt:{limit:150,ready:()=>true},
  exa:{limit:400,ready:e=>!!e.EXA_API_KEY && Number(e.EXA_MONTHLY_LIMIT)>0},brave:{limit:500,ready:e=>!!e.BRAVE_API_KEY && Number(e.BRAVE_MONTHLY_LIMIT)>0},
- tavily:{limit:400,ready:e=>!!e.TAVILY_API_KEY && Number(e.TAVILY_MONTHLY_LIMIT)>0},serper:{limit:400,ready:e=>!!e.SERPER_API_KEY && Number(e.SERPER_MONTHLY_LIMIT)>0},archive:{limit:40,ready:()=>true},sec:{limit:100,ready:e=>!!e.SEC_CONTACT_EMAIL},groq:{limit:100,ready:e=>!!e.GROQ_API_KEY && Number(e.GROQ_MONTHLY_LIMIT)>0}
+ tavily:{limit:400,ready:e=>!!e.TAVILY_API_KEY && Number(e.TAVILY_MONTHLY_LIMIT)>0},serper:{limit:400,ready:e=>!!e.SERPER_API_KEY && Number(e.SERPER_MONTHLY_LIMIT)>0},archive:{limit:40,ready:()=>true},sec:{limit:100,ready:e=>!!e.SEC_CONTACT_EMAIL},groq:{ready:e=>!!e.GROQ_API_KEY && e.GROQ_ENABLED!=="false" && Number(e.GROQ_MONTHLY_LIMIT??1)>0}
 };
 const encoder=new TextEncoder();
 const hex=bytes=>Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,"0")).join("");
@@ -45,14 +45,18 @@ async function ensureSchema(env){
 async function reserve(env,provider){
  if(!await ensureSchema(env))return false;
  const period=new Date().toISOString().slice(0,7);
+ if(provider==="groq"){
+  if(!providers.groq.ready(env))return false;
+  // Account for usage without applying Praxis request ceilings.
+  for(const key of [period,new Date().toISOString().slice(0,10)]){
+   await env.DB.prepare("INSERT INTO usage(provider,period,count) VALUES(?,?,1) ON CONFLICT(provider,period) DO UPDATE SET count=count+1").bind(provider,key).run();
+  }
+  return true;
+ }
  const original=providers[provider].limit;
  const requested=Number(env[provider.toUpperCase()+"_MONTHLY_LIMIT"]);
  const cap=Number.isFinite(requested)&&requested>=0?Math.min(original,Math.floor(requested)):(["exa","brave","groq","tavily","serper"].includes(provider)?0:original);
  if(cap===0)return false;
- if(provider==="groq"){
-  const day=new Date().toISOString().slice(0,10),daily=await env.DB.prepare("INSERT INTO usage(provider,period,count) VALUES(?,?,1) ON CONFLICT(provider,period) DO UPDATE SET count=count+1 WHERE count < ? RETURNING count").bind(provider,day,28).first();
-  if(!daily)return false;
- }
  const result=await env.DB.prepare("INSERT INTO usage(provider,period,count) VALUES(?,?,1) ON CONFLICT(provider,period) DO UPDATE SET count=count+1 WHERE count < ? RETURNING count").bind(provider,period,cap).first();
  return !!result;
 }
