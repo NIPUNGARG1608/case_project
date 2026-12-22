@@ -1,3 +1,4 @@
+const {createContext}=await import("node:vm"),{readFileSync}=await import("node:fs");
 import assert from "node:assert/strict";
 import {Script} from "node:vm";
 import {DatabaseSync} from "node:sqlite";
@@ -38,7 +39,7 @@ let aiCalls=0,exaCalls=0,extractCalls=0,searches=[],syntheses=0,throttle=false,f
 const mkcase=(name,source)=>({name,actor:"Test Cooperative",case_kind:"documented decision",fit:"direct",match_reason:"Shared cold storage capacity addresses fragmented ownership and costs.",source_quote:"Test Cooperative pooled its cold storage facilities",problem:"Storage",approach:"Pooling",weakness:"Unknown",impact:"Not reported",transfer_conditions:"Verify costs",framework:{name:"Economies of scale",classification:"inferred",application:"Pooling",evidence:[source]},evidence:[source]});
 globalThis.fetch=async(url,opts)=>{const uri=new URL(url),host=uri.hostname,body=opts?.body?JSON.parse(opts.body):null;
  if(host==="api.groq.com"){aiCalls++;const plan=body.response_format.json_schema.name==="research_plan";if(!plan&&throttle){throttle=false;return new Response("{}",{status:429})}const input=JSON.parse(body.messages[1].content);if(!plan)syntheses++;
-  const content=body.response_format.json_schema.name==="focused_precedents"?{cases:[mkcase("Focused recovered case",input.new_excerpts[0].id)]}:plan?{mechanism:"Shared infrastructure",scope_terms:["cold storage","cooperative","pooling"],response_query:"cold storage cooperative pooling actual responses",outcome_query:"cold storage pooling measured savings operational outcomes",queries:["cooperative warehousing documented outcomes","cold storage failure evidence","shared infrastructure legal cases","historic cold chain cooperatives"],scholar_query:"cold chain pooling empirical study",news_query:"cold chain cooperative"}:{assessment:{observation:"Shared trials may be useful.",evidence:[input.new_excerpts[0].id,"S999"]},cases:[...input.new_excerpts.slice(0,6).map((x,j)=>mkcase("Test round "+syntheses+" case "+j,x.id)),mkcase("Fabricated case","S999"),{...mkcase("Generic scenario-planning methodology",input.new_excerpts[0].id),case_kind:"hypothetical or methodology"},{...mkcase("Unrelated generic communication",input.new_excerpts[0].id),fit:"not comparable"},{...mkcase("Invented source quote",input.new_excerpts[0].id),source_quote:"This exact phrase was fabricated by the model"},{...mkcase("Invented named actor",input.new_excerpts[0].id),actor:"Imaginary Grocery Chain"}],common_weaknesses:[{observation:"One source alone is not a common pattern",evidence:[input.new_excerpts[0].id]}],common_solutions:[],common_impacts:[],frameworks:[],support:[],counterarguments:[],legal_flags:[],recommendations:[],unknowns:["Actual costs"],next_queries:["new named lead cooperative outcomes round "+syntheses,"comparison documented failure round "+syntheses,"pilot economics round "+syntheses]};
+  const content=body.response_format.json_schema.name==="focused_precedents"?{cases:[mkcase("Focused recovered case",input.new_excerpts[0].id)]}:plan?{mechanism:"Shared infrastructure",scope_terms:["cold storage","cooperative","pooling"],response_query:"cold storage cooperative pooling actual responses",outcome_query:"cold storage pooling measured savings operational outcomes",queries:["cooperative warehousing documented outcomes","cold storage failure evidence","shared infrastructure legal cases","historic cold chain cooperatives"],scholar_query:"cold chain pooling empirical study",news_query:"cold chain cooperative"}:{assessment:{observation:"Shared trials may be useful.",evidence:[input.new_excerpts[0].id,"S999"]},cases:[...input.new_excerpts.slice(0,6).map((x,j)=>mkcase("Test round "+String.fromCharCode(64+syntheses)+" case "+String.fromCharCode(65+j),x.id)),mkcase("Fabricated case","S999"),{...mkcase("Generic scenario-planning methodology",input.new_excerpts[0].id),case_kind:"hypothetical or methodology"},{...mkcase("Unrelated generic communication",input.new_excerpts[0].id),fit:"not comparable"},{...mkcase("Invented source quote",input.new_excerpts[0].id),source_quote:"This exact phrase was fabricated by the model"},{...mkcase("Invented named actor",input.new_excerpts[0].id),actor:"Imaginary Grocery Chain"}],common_weaknesses:[{observation:"One source alone is not a common pattern",evidence:[input.new_excerpts[0].id]}],common_solutions:[],common_impacts:[],frameworks:[],support:[],counterarguments:[],legal_flags:[],recommendations:[],unknowns:["Actual costs"],next_queries:["new named lead cooperative outcomes round "+syntheses,"comparison documented failure round "+syntheses,"pilot economics round "+syntheses]};
   if(forceFocused&&body.response_format.json_schema.name==="praxis_report")content.cases=[mkcase("Unverified","S999")];return new Response(JSON.stringify({choices:[{finish_reason:"stop",message:{content:JSON.stringify(content)}}]}));}
  if(host==="api.exa.ai"&&uri.pathname==="/contents"){extractCalls++;return new Response(JSON.stringify({results:body.urls.map(u=>({title:"Fetched page",url:u,highlights:["Extracted content from a known discovery URL."]}))}))}
  if(host==="api.exa.ai"){exaCalls++;searches.push(body.query);assert.equal(body.numResults,10);return new Response(JSON.stringify({results:[...Array.from({length:5},(_,j)=>({title:"Verified test excerpt "+j,url:"https://example.org/"+exaCalls+"/"+j,highlights:["Test Cooperative pooled its cold storage facilities to reduce overhead. Synthetic test fixture."]})),{title:"Duplicate",url:"https://example.org/common?utm_source=x",highlights:["Test Cooperative pooled its cold storage facilities. Duplicate fixture."]}]}))}
@@ -53,6 +54,31 @@ try{
  const poison=structuredClone(result);poison.candidates[0].excerpt="altered";assert.equal((await post({previous:poison})).status,400);assert.equal((await post({previous:result},other)).status,400);
  throttle=true;r=await post({previous:result});assert.equal(r.status,200);const partial=await r.json();assert.equal(partial.coverage.rounds,2);assert.equal(partial.coverage.sources,result.coverage.sources);assert.ok(partial.pendingIds.length>0);assert.ok(partial.errors.some(e=>e.includes("rate limit")));assert.ok(searches.some(q=>q.includes("new named lead")));const callsBefore=exaCalls,extractBefore=extractCalls;
  r=await post({previous:partial});assert.equal(r.status,200);const deeper=await r.json();assert.equal(exaCalls,callsBefore);assert.equal(extractCalls,extractBefore);assert.equal(deeper.coverage.rounds,2);assert.equal(deeper.coverage.sources,22);assert.ok(deeper.report.cases.length>result.report.cases.length);assert.equal(deeper.pendingIds.length,0);assert.ok(deeper.sources.every(s=>s.analyzed));assert.ok(new Set(deeper.candidates.map(s=>s.url)).size===deeper.candidates.length);forceFocused=true;r=await post(investigation);const focused=await r.json();assert.equal(focused.report.cases[0].name,"Focused recovered case");assert.equal(focused.caseScreening.accepted,1);assert.equal(focused.coverage.sources,11);
+
+ // Metadata is never analysis, even when search returns many distinct hits.
+ const normalFetch=globalThis.fetch;
+ let generationCalls=0;
+ globalThis.fetch=async(url,opts)=>{
+  const uri=new URL(url);
+  if(uri.hostname==="api.groq.com"){
+   if(JSON.parse(opts.body).response_format.json_schema.name==="case_decision")generationCalls++;
+   return normalFetch(url,opts);
+  }
+  if(uri.hostname==="api.exa.ai"&&uri.pathname!=="/contents"){
+   const n=++exaCalls;
+   return Response.json({results:Array.from({length:16},(_,j)=>({title:"Metadata",url:"https://example.org/"+n+"/"+j}))});
+  }
+  return Response.json({results:[],organic:[],articles:[]});
+ };
+ const empty=await (await post({...investigation,mode:"solve"})).json();
+ assert.ok(empty.coverage.discovered>=60);assert.equal(empty.coverage.extracted,0);assert.equal(empty.coverage.sources,0);
+ const held=await (await post({previous:empty,action:"decision"})).json();
+ assert.equal(held.decision,null);assert.equal(generationCalls,0);
+ const before=exaCalls;
+ globalThis.fetch=normalFetch;
+ const recovered=await (await post({previous:held})).json();
+ assert.equal(exaCalls,before);assert.ok(recovered.coverage.sources>0);
+ console.log("PASS: metadata-only search withholds synthesis and resumes extraction without new discovery.");
 }finally{globalThis.fetch=nativeFetch;}
 console.log("PASS: federated search, document extraction, multiple rounds, >5 precedents, source IDs, case accumulation, signed user-bound continuation, and rate-limit retry without repeat searches.");
 
@@ -60,7 +86,7 @@ let docCalls=0,decisionCalls=0,networkCalls=0;
 globalThis.fetch=async(url,opts)=>{const host=new URL(url).hostname,body=JSON.parse(opts.body),name=body.response_format.json_schema.name,input=JSON.parse(body.messages[1].content);
  assert.equal(host,"api.groq.com");networkCalls++;
  let content;
- if(name==="document_read"){docCalls++;assert.ok(input.units[0].id.startsWith("D"));content={summary:"Two-stage pilot",decision:"Whether to pilot",objectives:["Reduce cost"],constraints:["No capex"],claims:[{observation:"Usage is low",documents:[input.units[0].id,"D999"]}],solution_elements:[{observation:"Pool capacity",documents:[input.units[0].id]}],gaps:[],frameworks:[]};}
+ if(name==="document_read"){docCalls++;assert.ok(input.units[0].id.startsWith("D"));content={tasks:[],decision_date:"",summary:"Two-stage pilot",decision:"Whether to pilot",objectives:["Reduce cost"],constraints:["No capex"],claims:[{observation:"Usage is low",documents:[input.units[0].id,"D999"]}],solution_elements:[{observation:"Pool capacity",documents:[input.units[0].id]}],gaps:[],frameworks:[]};}
  else if(name==="case_decision"){decisionCalls++;assert.equal(input.original_material.units[1].text.length,4000);assert.equal(input.brief.mode,"review");assert.equal(input.document_notes.length,2);content={decision_question:"Pilot?",executive_recommendation:{observation:"Test pilot",basis:"proposal",documents:["D1","D999"],evidence:["S999"]},root_causes:[],alternatives:[],implementation:[],risks:[],frameworks:[{name:"Real options analysis",domain:"finance",reason:"Uncertainty",application:"Stage investment",output:"Decision gate",limitations:"No actual data",evidence:["S999"],documents:["D2"]}],critique:[{claim:"Costs",verdict:"supported",gap:"No baseline",improvement:"Measure baseline",evidence:[],documents:["D1"]}],assumptions:["No baseline"],validation:["Test pilot"]};}
  else throw Error("Unexpected model call "+name);
  return new Response(JSON.stringify({choices:[{finish_reason:"stop",message:{content:JSON.stringify(content)}}]}))};
@@ -68,11 +94,16 @@ try{
  let doc=await (await post({mode:"review",problem:"Review the logistics pilot",documents:[{name:"deck.pptx",format:"pptx",units:[{label:"Slide 1",text:"A".repeat(4000)},{label:"Slide 2",text:"B".repeat(4000)}]}]})).json();
  assert.equal(doc.reading.total,2);assert.equal(doc.reading.done,1);assert.deepEqual(doc.reading.notes[0].claims[0].documents,["D1"]);assert.equal(doc.coverage.rounds,0);
  doc=await (await post({previous:doc})).json();assert.equal(doc.reading.done,2);assert.equal(docCalls,2);assert.equal(doc.coverage.rounds,0);
- const decision=await (await post({previous:doc,action:"decision"})).json();assert.equal(decisionCalls,1);assert.equal(networkCalls,3);assert.equal(decision.decision.frameworks[0].name,"Real options analysis");assert.deepEqual(decision.decision.executive_recommendation.documents,["D1"]);assert.deepEqual(decision.decision.executive_recommendation.evidence,[]);assert.deepEqual(decision.decision.frameworks[0].documents,["D2"]);assert.equal(decision.decision.critique[0].verdict,"Case material only");
+ const decision=await (await post({previous:doc,action:"decision"})).json();assert.equal(decisionCalls,0);assert.equal(networkCalls,2);assert.equal(decision.decision,null);assert.match(decision.errors.join(" "),/withheld/);
+ const engine=createContext({mockGroq:async(env,system,input,name)=>JSON.parse((await (await fetch("https://api.groq.com",{body:JSON.stringify({messages:[{}, {content:JSON.stringify(input)}],response_format:{json_schema:{name}}})})).json()).choices[0].message.content)});
+ new Script(["investigate","case-engine"].map(n=>readFileSync(new URL("../src/"+n+".js",import.meta.url),"utf8")).join("\n")+"\ngroq=mockGroq;").runInContext(engine);
+ const checked={...doc,sources:[{id:"S1",analyzed:true,excerpt:"Pilot report",date:"2024"}]};
+ await engine.buildCaseDecision(checked,{});assert.equal(decisionCalls,1);assert.equal(networkCalls,3);
+ assert.equal(checked.decision.frameworks[0].name,"Real options analysis");assert.deepEqual(structuredClone(checked.decision.executive_recommendation.documents),["D1"]);assert.deepEqual(structuredClone(checked.decision.executive_recommendation.evidence),[]);assert.deepEqual(structuredClone(checked.decision.frameworks[0].documents),["D2"]);assert.equal(checked.decision.critique[0].verdict,"Case material only");
  assert.equal((await post({mode:"solve",documents:[{name:"huge.txt",units:[{text:"X".repeat(48001)}]}]})).status,400);
 }finally{globalThis.fetch=nativeFetch}
 console.log("PASS: multi-part document interpretation, source ID checks, decision synthesis, dynamic frameworks, claim review, size limit, and no repeated searches.");
-const {createContext}=await import("node:vm"),{readFileSync}=await import("node:fs");
+
 const uiContext=createContext({state:{page:"other"},window:{scrollTo(){}},wrap(html){uiContext.html=html},$:()=>({addEventListener(){}}),$$:()=>[],esc:x=>String(x??""),safe:x=>String(x??"")});
 const uiCode=readFileSync(new URL("../src/research-ui.js",import.meta.url),"utf8");
 new Script(uiCode).runInContext(uiContext);
@@ -87,7 +118,7 @@ assert.match(uiContext.html,/Clear draft/);assert.match(uiContext.html,/id="case
 console.log("PASS: fresh draft rendering and all interaction bindings.");
 
 const readingFixture={mode:"solve",documents:[{name:"sample.txt",units:[{label:"Page 1",text:"A".repeat(2500)+"B".repeat(2500)}]}]};
-const goodNote={summary:"Submitted material",decision:"Choose a response",objectives:[],constraints:[],claims:[],solution_elements:[],gaps:[],frameworks:[]};
+const goodNote={tasks:[],decision_date:"",summary:"Submitted material",decision:"Choose a response",objectives:[],constraints:[],claims:[],solution_elements:[],gaps:[],frameworks:[]};
 let queue=[],attempts=[];
 for(const period of [new Date().toISOString().slice(0,7),new Date().toISOString().slice(0,10)])db.prepare("INSERT OR REPLACE INTO usage VALUES(?,?,?)").run("groq",period,101);
 globalThis.fetch=async(url,opts)=>{
@@ -140,3 +171,35 @@ console.log("PASS: original facts, rate arithmetic, reserve floor, missing compa
 
 const roadmap={...corrected,implementation:[{action:"Change repo rate",metric:"Repo rate level",target:"Increase from 6.50 % to 6.75 %"}]};
 assert.match(audit.checkDecision(roadmap,material,fixture.brief).join(" "),/starting repo rate/);
+
+assert.equal(audit.convertValue(30000,"crores","billion"),300);
+assert.equal(audit.convertValue(1,"billion","crore"),100);
+assert.equal(audit.convertValue(25,"bp","pp"),.25);
+assert.throws(()=>audit.convertValue(25,"bp","%"));
+const rate=value=>({value,unit:"%"});
+assert.equal(audit.operate("apply",rate(5.5),{value:25,unit:"bp"}).value,5.75);
+assert.equal(audit.operate("gap",rate(5.5),rate(4.25)).value,125);
+assert.equal(audit.operate("weight",rate(35),rate(8.94)).value,3.129);
+assert.equal(audit.cumulativeLimit(50,25,25),"within limit");
+assert.equal(audit.cumulativeLimit(50,25,50),"breach");
+assert.equal(audit.cumulativeLimit(50,null,25),"unverified");
+const ledger=audit.caseIndex({brief:{problem:"Decision date: 2026-12-04"},document:{units:[{id:"D1",label:"Page 4",text:"Raised by 25 bp in October 2026.\nCumulative cap 50 bp.\nHow should we respond?\nCompare options."}]}},[{id:"S1",date:"2026-12-09",analyzed:true,excerpt:"Later evidence"}],"2026-12-22");
+assert.equal(ledger.eligible.length,0);
+assert.match(ledger.flags.join(" "),/passed/);
+const prior=ledger.facts.find(f=>f.unit==="bp"&&f.value===25),limit=ledger.facts.find(f=>f.value===50);
+assert.equal(prior.date,"October 2026");assert.equal(prior.page,"Page 4");
+assert.equal(ledger.questions.length,2);
+const trial=(ids,obs="Propose {A1} subject to review.")=>{
+ const v={executive_recommendation:{observation:obs},answers:[{question:"Q1",answer:"The regression shows 0.38.",reasoning:"Model says so",limitation:"Missing data"}],risks:[{impact:"12% loss"}]};
+ audit.verifyDraft({scenarios:[{value:"50",unit:"bp",reason:"Stress scenario"}],checks:[{constraint:"K1",limit:limit.id,proposed:"A1",prior:ids}]},v,ledger);
+ return v;
+};
+const rejected=trial([prior.id]);
+assert.match(rejected.constraint_checks[0],/breach/);
+assert.match(trial([]).constraint_checks[0],/Unverified/);
+assert.match(rejected.flags.join(" "),/incomplete answer for Q2/);
+assert.doesNotMatch(JSON.stringify(rejected),/0\.38|12% loss/);
+assert.match(trial([],"Estimate {F999}").executive_recommendation.observation,/Insufficient/);
+assert.match(trial([],"Raise by 15 bp").executive_recommendation.observation,/Insufficient/);
+console.log("PASS: scales, percentages, gaps, cumulative limits, date screening, rejected estimates and missing question IDs.");
+

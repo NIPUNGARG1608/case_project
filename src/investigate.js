@@ -9,7 +9,7 @@ const framework=obj({name:str,classification:{type:"string",enum:["explicit","in
 const caseSchema=obj({name:str,actor:str,case_kind:{type:"string",enum:["documented decision","documented dispute","hypothetical or methodology","background only"]},fit:{type:"string",enum:["direct","alternative response","transferable","not comparable"]},match_reason:str,source_quote:str,problem:str,approach:str,weakness:str,impact:str,transfer_conditions:str,rationale:str,rationale_basis:{type:"string",enum:["reported","inferred","not established"]},outcome_type:{type:"string",enum:["measured","reported","projected","not reported"]},framework:framework,additional_frameworks:{type:"array",items:framework},evidence:strings});
 const planSchema=obj({mechanism:str,scope_terms:strings,response_query:str,outcome_query:str,queries:strings,scholar_query:str,news_query:str});
 const reportSchema=obj({assessment:sourced,cases:{type:"array",items:caseSchema},common_weaknesses:{type:"array",items:sourced},common_solutions:{type:"array",items:sourced},common_impacts:{type:"array",items:sourced},frameworks:{type:"array",items:framework},support:{type:"array",items:sourced},counterarguments:{type:"array",items:sourced},legal_flags:{type:"array",items:sourced},recommendations:{type:"array",items:sourced},unknowns:strings,next_queries:strings});
-const MAX_STATE=480000, CANDIDATE_LIMIT=240, BATCH_SIZE=11, EXCERPT_SIZE=900, RESEARCH_VERSION=4;
+const MAX_STATE=480000, CANDIDATE_LIMIT=240, BATCH_SIZE=11, EXCERPT_SIZE=900, RESEARCH_VERSION=5;
 const qkey=q=>q.toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim();
 const namekey=q=>qkey(q).replace(/\b(inc|ltd|llc|corporation|limited|company)\b/g,"").replace(/\s+/g," ").trim();
 function urlkey(raw){try{const u=new URL(raw);u.hash="";for(const k of [...u.searchParams.keys()])if(/^utm_|^(fbclid|gclid|ref|source)$/i.test(k))u.searchParams.delete(k);u.searchParams.sort();return u.hostname.toLowerCase().replace(/^www\./,"")+u.pathname.replace(/\/$/,"")+u.search}catch{return ""}}
@@ -66,7 +66,7 @@ async function exaEvidence(env,q){
  if(!await reserve(env,"exa"))throw Error("Exa safety quota reached.");
  const r=await fetch("https://api.exa.ai/search",{method:"POST",headers:{"x-api-key":env.EXA_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({query:q,type:"lite",numResults:10,contents:{highlights:{maxCharacters:EXCERPT_SIZE,query:q}}}),signal:AbortSignal.timeout(12500)});
  if(!r.ok)throw Error("Exa returned HTTP "+r.status+".");
- const d=await r.json();return arr(d.results).map(x=>candidate({title:x.title,url:x.url,date:x.publishedDate,excerpt:arr(x.highlights).join("\n")},"Exa web search",q)).filter(Boolean);
+ const d=await r.json();return arr(d.results).map(x=>candidate({title:x.title,url:x.url,date:x.publishedDate,excerpt:arr(x.highlights).join("\n")||x.text||x.snippet},"Exa web search",q)).filter(Boolean);
 }
 function fromIndex(index){const out=[];if(index&&typeof index==="object")for(const [word,positions] of Object.entries(index)){for(const p of arr(positions))if(Number.isInteger(p)&&p>=0&&p<400)out[p]=word}return out.join(" ")}
 async function scholarlyEvidence(env,q){
@@ -88,9 +88,9 @@ async function alternativeEvidence(env,provider,q){
 async function fetchKnownPages(env,docs,question){
  if(!docs.length||!providers.exa.ready(env))return [];
  if(!await reserve(env,"exa"))throw Error("Exa safety quota reached before document extraction.");
- const r=await fetch("https://api.exa.ai/contents",{method:"POST",headers:{Authorization:"Bearer "+env.EXA_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({urls:docs.map(x=>x.url),highlights:{query:txt(question,250),maxCharacters:EXCERPT_SIZE}}),signal:AbortSignal.timeout(13000)});
+ const r=await fetch("https://api.exa.ai/contents",{method:"POST",headers:{Authorization:"Bearer "+env.EXA_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({urls:docs.map(x=>x.url),text:{maxCharacters:EXCERPT_SIZE},highlights:{query:txt(question,250),maxCharacters:EXCERPT_SIZE}}),signal:AbortSignal.timeout(13000)});
  if(!r.ok)throw Error("Document extraction returned HTTP "+r.status+".");
- const d=await r.json();return arr(d.results).map(x=>candidate({title:x.title||docs.find(v=>ckey(v)===ckey(x))?.title,url:x.url,date:x.publishedDate,excerpt:arr(x.highlights).join("\n")},"Exa document extraction",question)).filter(x=>x?.excerpt);
+ const d=await r.json();return arr(d.results).map(x=>candidate({title:x.title||docs.find(v=>ckey(v)===ckey(x))?.title,url:x.url,date:x.publishedDate,excerpt:arr(x.highlights).join("\n")||x.text||x.snippet},"Exa document extraction",question)).filter(x=>x?.excerpt);
 }
 async function archiveFor(env,doc,period){
  if(!await reserve(env,"archive"))return null;
@@ -115,7 +115,22 @@ function cleanReport(raw,sources,scopeTerms=[]){
   return refs(x.evidence).some(id=>{const src=sources.find(v=>v.id===id),body=qkey(src?.title+" "+src?.excerpt);return body.includes(actor)&&body.includes(quote)});
  };
  const cases=arr(raw?.cases).filter(accepted).map(x=>({name:txt(x?.name,180),actor:txt(x.actor,180),case_kind:x.case_kind,fit:x.fit,match_reason:txt(x.match_reason,550),source_quote:txt(x.source_quote,550),problem:txt(x?.problem,550),approach:txt(x?.approach,550),weakness:txt(x?.weakness,550),impact:txt(x?.impact,550),transfer_conditions:txt(x?.transfer_conditions,550),rationale:txt(x?.rationale,650),rationale_basis:["reported","inferred","not established"].includes(x?.rationale_basis)?x.rationale_basis:"not established",outcome_type:["measured","reported","projected","not reported"].includes(x?.outcome_type)?x.outcome_type:"not reported",framework:frame(x?.framework),additional_frameworks:arr(x?.additional_frameworks).map(frame),evidence:refs(x?.evidence)})).filter(x=>x.name&&x.evidence.length);
- return {assessment:item(raw?.assessment),cases,common_weaknesses:items(raw?.common_weaknesses).filter(x=>cases.filter(c=>c.evidence.some(id=>x.evidence.includes(id))).length>=2&&x.evidence.length>=2),common_solutions:items(raw?.common_solutions).filter(x=>cases.filter(c=>c.evidence.some(id=>x.evidence.includes(id))).length>=2&&x.evidence.length>=2),common_impacts:items(raw?.common_impacts).filter(x=>cases.filter(c=>c.evidence.some(id=>x.evidence.includes(id))).length>=2&&x.evidence.length>=2),frameworks:arr(raw?.frameworks).map(frame),support:items(raw?.support),counterarguments:items(raw?.counterarguments),legal_flags:items(raw?.legal_flags),recommendations:items(raw?.recommendations),unknowns:arr(raw?.unknowns).map(x=>txt(x,500)).filter(Boolean),next_queries:unique(arr(raw?.next_queries).map(q=>txt(q,180)))};
+ const result={assessment:item(raw?.assessment),cases,common_weaknesses:items(raw?.common_weaknesses).filter(x=>cases.filter(c=>c.evidence.some(id=>x.evidence.includes(id))).length>=2&&x.evidence.length>=2),common_solutions:items(raw?.common_solutions).filter(x=>cases.filter(c=>c.evidence.some(id=>x.evidence.includes(id))).length>=2&&x.evidence.length>=2),common_impacts:items(raw?.common_impacts).filter(x=>cases.filter(c=>c.evidence.some(id=>x.evidence.includes(id))).length>=2&&x.evidence.length>=2),frameworks:arr(raw?.frameworks).map(frame),support:items(raw?.support),counterarguments:items(raw?.counterarguments),legal_flags:items(raw?.legal_flags),recommendations:items(raw?.recommendations),unknowns:arr(raw?.unknowns).map(x=>txt(x,500)).filter(Boolean),next_queries:unique(arr(raw?.next_queries).map(q=>txt(q,180)))};
+ // Only reproduce numeric research observations when the exact statement is present.
+ function screen(row){
+  const cited=arr(row.evidence).map(id=>sources.find(s=>s.id===id)).filter(Boolean);
+  for(const [field,text] of Object.entries(row)){
+   if(["evidence","next_queries"].includes(field))continue;
+   if(Array.isArray(text))row[field]=text.map(t=>typeof t==="string"?(/\p{N}/u.test(t)?insufficient:t):screen(t));
+   else if(text&&typeof text==="object")screen(text);
+   else if(typeof text==="string"&&/\p{N}|regression shows|coefficient|statistically significant/iu.test(text)){
+    const src=cited.find(s=>(s.excerpt||"").includes(text)||s.title===text);
+    row[field]=src?text+" [cited source "+src.id+"]":insufficient;
+   }
+  }
+  return row;
+ }
+ return screen(result);
 }
 function mergeReport(old,next){
  if(!old)return next;
@@ -169,18 +184,21 @@ async function runDiscovery(d,env){
  if(d.rounds===1){const q=d.newsQuery||txt(d.brief.problem,120);jobs.push(()=>record("gdelt",q,()=>alternativeEvidence(env,"gdelt",q)))}
  const groups=[];for(let i=0;i<jobs.length;i+=5)groups.push(...await Promise.all(jobs.slice(i,i+5).map(f=>f())));
  const priorCount=d.candidates.length;addCandidates(d,groups);d.queries=unique([...d.queries,...initial,...d.activity.filter(a=>a.round===d.rounds&&!["archive","exa_contents"].includes(a.provider)).map(a=>a.query)]);
- const missing=d.candidates.filter(x=>!x.excerpt&&!x.attempted).sort((a,b)=>Number(b.kind!=="scholarly abstract")-Number(a.kind!=="scholarly abstract")).slice(0,5);
- if(missing.length&&providers.exa.ready(env)){missing.forEach(x=>x.attempted=true);const extracted=await record("exa_contents","Read discovered documents",()=>fetchKnownPages(env,missing,d.brief.problem));addCandidates(d,[extracted]);
+ await extractMissing(d,env,record);
+ d.lastDiscovery=d.candidates.length-priorCount;d.noNewRounds=d.lastDiscovery?0:d.noNewRounds+1;
+}
+async function extractMissing(d,env,record){
+ const missing=d.candidates.filter(x=>!x.excerpt&&!x.attempted).sort((a,b)=>Number(b.kind!=="scholarly abstract")-Number(a.kind!=="scholarly abstract")).slice(0,BATCH_SIZE);
+ if(missing.length&&providers.exa.ready(env)){const extracted=await record("exa_contents","Read discovered documents",()=>fetchKnownPages(env,missing,d.brief.problem));if(d.activity.at(-1)?.status==="ok")missing.forEach(x=>x.attempted=true);addCandidates(d,[extracted]);
   // For a historical question, look for known archived URLs when a discovered document has no accessible excerpt.
   if(/\b(?:19\d{2}|200\d|201\d|histor|before|archive)/i.test(d.brief.period+" "+d.brief.problem)){const dead=missing.filter(x=>!d.candidates.find(c=>ckey(c)===ckey(x))?.excerpt).slice(0,2);const copies=await record("archive","Check historical snapshots",async()=>{const out=await Promise.all(dead.map(x=>archiveFor(env,x,d.brief.period)));return out.filter(Boolean)});addCandidates(d,[copies]);}
  }
- d.lastDiscovery=d.candidates.length-priorCount;d.noNewRounds=d.lastDiscovery?0:d.noNewRounds+1;
 }
 async function analyseBatch(d,env){
  const batch=selectBatch(d);if(!batch.length)return;
  const earlier=priorContext(d,batch),allowed=[...earlier,...batch];
  const context={brief:briefContext(d),mechanism:d.mechanism,scope_terms:d.scopeTerms||[],actual_decision:d.decision?.decision_question||arr(d.reading?.notes).map(n=>n.decision).filter(Boolean).join("; "),prior_cases:arr(d.report?.cases).slice(-10).map(x=>txt(x.name,100)),prior_queries:d.queries.slice(-14),earlier_excerpts:earlier.map(s=>({id:s.id,title:s.title,excerpt:txt(s.excerpt,350)})),new_excerpts:batch.map(s=>({id:s.id,title:s.title,date:s.date,kind:s.kind,excerpt:txt(s.excerpt,650)}))};
- try{const raw=await groq(env,analysisPrompt,context,"praxis_report",reportSchema,3700);let next=cleanReport(raw,allowed,d.scopeTerms);
+ try{const raw=await groq(env,analysisPrompt,context,"praxis_report",reportSchema,3700);if(!Array.isArray(raw.cases)||!raw.assessment)throw Error("Incomplete evidence report. Resume analysis.");let next=cleanReport(raw,allowed,d.scopeTerms);
  // A second, narrow extraction is only used when the initial broad synthesis found
  // no admissible case, so genuine named actions cannot be overlooked by the larger task.
  if(!next.cases.length){
@@ -189,15 +207,19 @@ async function analyseBatch(d,env){
    const verified=cleanReport({cases:focused.cases},allowed,d.scopeTerms);next.cases=verified.cases;d.caseScreening={proposed:arr(raw.cases).length+arr(focused.cases).length,accepted:next.cases.length};
   }catch(e){d.errors.push("Focused precedent extraction: "+txt(e.message,200));}
  }else d.caseScreening={proposed:arr(raw.cases).length,accepted:next.cases.length};
- d.report=mergeReport(d.report,next);batch.forEach(x=>x.analyzed=true);d.pendingIds=[];d.analysisRounds++;d.retryAfter=0;}catch(e){d.errors.push("Evidence analysis: "+txt(e.message,220));d.retryAfter=e.rate?60:0;if(!e.rate&&/output budget/.test(e.message)&&batch.length>4)d.pendingIds=batch.slice(0,Math.ceil(batch.length/2)).map(x=>x.id);}
+ d.report=mergeReport(d.report,next);batch.forEach(x=>x.analyzed=true);d.pendingIds=[];d.analysisRounds++;d.retryAfter=0;}catch(e){d.errors.push("Evidence analysis: "+txt(e.message,220));d.retryAfter=e.rate?60:0;if(!e.rate&&(e.split||/output budget|incomplete|response format|timeout/i.test(e.message))&&batch.length>1){
+   d.pendingIds=batch.slice(0,Math.ceil(batch.length/2)).map(x=>x.id);
+   d.reduced=true;d.errors.push("Batch reduced. Resume analysis to retry without repeating search.");
+  }}
 }
 function updateCoverage(d){
  const analyzed=d.sources.filter(s=>s.analyzed),analysedKeys=new Set(analyzed.map(ckey)),allSourceKeys=new Set(d.sources.map(ckey)),backlog=d.candidates.filter(c=>c.excerpt&&!analysedKeys.has(ckey(c))).length;
  const searchProviders=unique(d.activity.filter(x=>x.status==="ok").map(x=>x.provider));
  d.related=d.candidates.filter(c=>!allSourceKeys.has(ckey(c))).map(({title,url,date,provider,excerpt,kind})=>({title,url,date,provider,kind,hasExcerpt:!!excerpt}));
  d.scholarly=d.candidates.filter(c=>c.kind==="scholarly abstract").map(({title,url,date,provider})=>({title,url,date,provider}));
- d.coverage={queries:d.queries.length,sources:analyzed.length,scholarly:d.scholarly.length,discovered:d.candidates.length,remaining:backlog,rounds:d.rounds,analysisRounds:d.analysisRounds,providers:searchProviders,complete:false,canContinue:d.candidates.length<CANDIDATE_LIMIT&&(backlog>0||d.noNewRounds<2),note:"Search is iterative and expandable, not exhaustive. Sources marked analysed were supplied to the model; discovered pages may be unread, restricted or inaccessible. Academic abstracts and AI inferences require original-source verification."};
- if(d.candidates.length>=CANDIDATE_LIMIT&&backlog>0)d.coverage.canContinue=true;
+ const extracted=d.candidates.filter(x=>x.excerpt).length;
+ d.coverage={extracted,pending:d.pendingIds.length,unread:d.candidates.length-extracted,queries:d.queries.length,sources:analyzed.length,scholarly:d.scholarly.length,discovered:d.candidates.length,remaining:backlog,rounds:d.rounds,analysisRounds:d.analysisRounds,providers:searchProviders,complete:false,canContinue:d.candidates.length<CANDIDATE_LIMIT&&(backlog>0||d.noNewRounds<2),note:"Search is iterative and expandable, not exhaustive. Sources marked analysed were supplied to the model; discovered pages may be unread, restricted or inaccessible. Academic abstracts and AI inferences require original-source verification."};
+ if(d.candidates.some(x=>!x.excerpt&&!x.attempted)&&d.activity.some(a=>a.provider==="exa_contents")||d.candidates.length>=CANDIDATE_LIMIT&&backlog>0)d.coverage.canContinue=true;
  d.coverage.stopReason=d.coverage.canContinue?"":d.candidates.length>=CANDIDATE_LIMIT?"The temporary session has reached its document budget. Start a narrower investigation for more sources.":"Two rounds found no new documents and the evidence queue is empty.";
 }
 async function seal(d,env,user){const expires=Math.floor(Date.now()/1000)+7200;const signature=hex(await crypto.subtle.sign("HMAC",await keyFor(env),encoder.encode(JSON.stringify([user,expires,d]))));return {...d,continuation:{expires,signature}}}
@@ -210,17 +232,31 @@ async function investigate(request,env,u,user){
  if(!providers.groq.ready(env))return json({error:"The Groq reasoning engine is not configured or enabled."},503);
  let d;
  if(body?.previous){d=await unseal(body.previous,env,user);if(!d)return json({error:"This continuation expired or was changed. Start a new investigation."},400);if(!d.coverage?.canContinue&&body.action!=="decision")return json({error:d.coverage?.stopReason||"No additional evidence to analyse."},409);d.errors=[];d.retryAfter=0;
-  // Re-run only web research from old continuations using the tighter case matcher.
-  // Keep document digestion and a document-only recommendation; discard stale unrelated leads.
-  if(d.researchVersion===3&&d.sources?.length){d.researchVersion=RESEARCH_VERSION;d.report=null;d.pendingIds=d.sources.slice(0,BATCH_SIZE).map(s=>s.id);d.sources.forEach(s=>s.analyzed=false);d.analysisRounds=0;if(d.decision?.basedOn)d.decision=null;}else if(d.researchVersion!==RESEARCH_VERSION){Object.assign(d,{researchVersion:RESEARCH_VERSION,mechanism:"",scopeTerms:[],scholarQuery:"",newsQuery:"",queries:[],activity:[],candidates:[],sources:[],report:null,pendingIds:[],rounds:0,analysisRounds:0,noNewRounds:0,lastDiscovery:0});if(d.decision?.basedOn)d.decision=null;}
+  if(d.researchVersion!==RESEARCH_VERSION)return json({error:"This report uses an older verification format. Start a fresh case."},409);
  }
  else{const problem=txt(body?.problem,6000),recommendation=txt(body?.recommendation,3000),region=txt(body?.region,140),period=txt(body?.period,140),mode=["solve","review","precedents"].includes(body?.mode)?body.mode:"precedents";let document;try{document=normalizeDocuments(body?.documents)}catch(e){return json({error:e.message},400)}if(problem.length<12&&!document.chars&&recommendation.length<12)return json({error:"Describe the case or attach a document with selectable text."},400);if(mode==="review"&&!document.chars&&recommendation.length<12&&problem.length<12)return json({error:"Attach the existing solution or paste it for review."},400);d={researchVersion:RESEARCH_VERSION,scopeTerms:[],brief:{problem:problem||"Analyse the submitted case or solution",recommendation,region,period,mode},document,reading:document.chars?{total:documentChunks(document).length,done:0,notes:[]}:null,decision:null,mechanism:"",scholarQuery:"",newsQuery:"",queries:[],activity:[],candidates:[],sources:[],report:null,errors:[],pendingIds:[],rounds:0,analysisRounds:0,noNewRounds:0,lastDiscovery:0,retryAfter:0};}
  if(d.reading&&d.reading.done<d.reading.total){await advanceDocument(d,env);updateCoverage(d);d.coverage.canContinue=true;d.coverage.stopReason="";return json(await seal(d,env,user));}
- if(body.action==="decision"){await buildCaseDecision(d,env);updateCoverage(d);return json(await seal(d,env,user));}
+ if(body.action==="decision"){d.decision=null;await buildCaseDecision(d,env);updateCoverage(d);return json(await seal(d,env,user));}
  // Resume any throttled batch before making new search calls.
- if(!d.pendingIds.length&&!d.sources.some(s=>!s.analyzed)&&d.candidates.length<CANDIDATE_LIMIT&&d.noNewRounds<2)await runDiscovery(d,env);
+ if(!d.pendingIds.length&&!d.sources.some(s=>!s.analyzed)){
+  const known=new Set(d.sources.map(ckey));
+  if(providers.exa.ready(env)&&d.candidates.some(x=>!x.excerpt&&!x.attempted)&&!d.candidates.some(x=>x.excerpt&&!known.has(ckey(x)))){
+   await extractMissing(d,env,async(provider,query,fn)=>{
+    try{const pages=await fn();d.activity.push({round:d.rounds,provider,query,status:"ok",count:pages.length});return pages}
+    catch(e){d.activity.push({round:d.rounds,provider,query,status:"unavailable",count:0});d.errors.push("Extraction: "+txt(e.message));return []}
+   });
+  }else if(d.candidates.length<CANDIDATE_LIMIT&&d.noNewRounds<2)await runDiscovery(d,env);
+ }
  if(!d.pendingIds.length){const outstanding=d.sources.filter(s=>!s.analyzed).slice(0,BATCH_SIZE);if(outstanding.length)d.pendingIds=outstanding.map(s=>s.id)}
- await analyseBatch(d,env);updateCoverage(d);
+ d.reduced=false;
+ await analyseBatch(d,env);
+ if(d.reduced&&!d.analysisRounds){
+  d.reduced=false;
+  d.errors=d.errors.filter(x=>!/^Evidence analysis:|^Batch reduced/.test(x));
+  await analyseBatch(d,env);
+ }
+ updateCoverage(d);
+ if(d.decision&&d.decision.basedOn!==d.coverage.sources)d.decision=null;
  if(!d.sources.length)d.errors.push("No usable excerpts yet. Search coverage is incomplete; try a narrower question or search deeper.");
  if(JSON.stringify(d).length>MAX_STATE-10000){d.coverage.canContinue=false;d.coverage.stopReason="Temporary session size limit reached. Export this investigation and start a new one.";}
  return json(await seal(d,env,user));
