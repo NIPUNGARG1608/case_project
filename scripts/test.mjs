@@ -137,3 +137,6 @@ assert.match(flags.join(" "),/5\.75%/);
 const corrected={...draft,executive_recommendation:{observation:"Raise repo by 25 bp to 5.75%. Maintain at least 9 months. Compare 2022 with 2026."},answers:[{},{}],calculations:["5.5 + 0.25 = 5.75"]};
 assert.equal(audit.checkDecision(corrected,material,fixture.brief).length,0);
 console.log("PASS: original facts, rate arithmetic, reserve floor, missing comparison and question coverage.");
+
+const roadmap={...corrected,implementation:[{action:"Change repo rate",metric:"Repo rate level",target:"Increase from 6.50 % to 6.75 %"}]};
+assert.match(audit.checkDecision(roadmap,material,fixture.brief).join(" "),/starting repo rate/);

@@ -67,19 +67,23 @@ function originalMaterial(d){
 function checkDecision(v,material,brief){
  const flags=[];
  const raw=[brief.problem,brief.recommendation,...material.units.map(u=>u.text)].join("\n");
- const out=[v.executive_recommendation.observation,...v.answers.map(a=>a.answer+" "+a.reasoning),...v.constraint_checks,...v.calculations,v.target_path].join("\n");
+ const out=[v.executive_recommendation.observation,...v.answers.map(a=>a.answer+" "+a.reasoning),...v.constraint_checks,...v.calculations,v.target_path,...arr(v.implementation).map(x=>[x.action,x.metric,x.target].join(" ")),...arr(v.root_causes).map(x=>x.observation)].join("\n");
  const rate=raw.match(/(?:RBI\s+)?repo\s+rate\s*(?:to|is|at|of|:)?\s*(\d+(?:\.\d+)?)\s*%/i);
  if(rate){
   const base=Number(rate[1]);
   for(const m of out.matchAll(/(?:from\s+|repo(?: rate)?\s*[:=]?\s*|^)(\d+(?:\.\d+)?)\s*%\s*(?:→|->|to)\s*(\d+(?:\.\d+)?)\s*%/gim)){
-   if(+m[1]!==base&&/repo/i.test(out.slice(Math.max(0,m.index-70),m.index+12)))flags.push("Check the starting repo rate. The case gives "+base+"%, while the proposal starts at "+m[1]+"%.");
+   if(+m[1]!==base&&/repo/i.test(out.slice(Math.max(0,m.index-130),m.index+12)))flags.push("Check the starting repo rate. The case gives "+base+"%, while the proposal starts at "+m[1]+"%.");
   }
   const shift=v.executive_recommendation.observation.match(/(?:hike|raise|increase|cut|reduce)[^.!?]{0,42}?(\d+)\s*(?:bps?\b|basis points)[^.!?]{0,24}?to\s*(\d+(?:\.\d+)?)\s*%/i);
   if(shift){const expected=base+(/^(cut|reduce)/i.test(shift[0])?-1:1)*Number(shift[1])/100;
    if(Math.abs(expected-Number(shift[2]))>0.0001)flags.push("Recalculate the repo change from "+base+"%. The stated move implies "+expected.toFixed(2)+"%.");}
  }
  const floor=raw.match(/reserve cover must not fall below\s*(\d+(?:\.\d+)?)\s*months/i);
- if(floor&&[...out.matchAll(/(?:floor|minimum|at least)\s*(?:of|is|:)?\s*(\d+(?:\.\d+)?)\s*months/gi)].some(m=>+m[1]!==+floor[1]))flags.push("Distinguish any additional buffer from the case floor of "+floor[1]+" months.");
+ if(floor&&[...out.matchAll(/(?:floor|minimum|at least|≥|>=)\s*(?:of|is|:)?\s*(\d+(?:\.\d+)?)\s*months/gi)].some(m=>+m[1]!==+floor[1]))flags.push("Distinguish any additional buffer from the case floor of "+floor[1]+" months.");
+ for(const m of raw.matchAll(/(\d+\.\d+)\s*months of imports.{0,28}?(20\d\d)/gi)){
+  const current=out.match(/currently.{0,55}?(\d+\.\d+)\s*months/i);
+  if(current&&current[1]===m[1])flags.push("Check the reserve date. The "+m[1]+"-month observation is dated "+m[2]+". Verify the current buffer separately.");
+ }
  const pair=raw.match(/\b(20\d\d)\s+(?:versus|vs\.?)\s+(20\d\d)\b/i);
  if(pair&&(!out.includes(pair[1])||!out.includes(pair[2])))flags.push("Missing comparison. Address "+pair[1]+" and "+pair[2]+" separately.");
  if(material.questions.length>v.answers.length)flags.push("Only "+v.answers.length+" of "+material.questions.length+" requested answers are present.");
