@@ -110,3 +110,14 @@ try{
  queue=[goodNote];value=await (await post({previous:value})).json();assert.equal(value.reading.done,1);
 }finally{globalThis.fetch=nativeFetch}
 console.log("PASS: document HTTP 400 fallback, split and resume without lost text, malformed responses, private error redaction and 429 handling.");
+
+let calls=0,waited=0;
+uiContext.setTimeout=(callback,ms)=>{waited+=ms;callback()};
+uiContext.api=async(path,opts)=>{
+ calls++;
+ if(calls===2)assert.equal(JSON.parse(opts.body).previous.reading.done,1);
+ return {retryAfter:60,reading:{done:1,total:3}};
+};
+await new Script('requestRound({problem:"test throttling"})').runInContext(uiContext);
+assert.equal(calls,2);assert.equal(waited,60000);
+console.log("PASS: one timed retry resumes a throttled document from the signed checkpoint.");
