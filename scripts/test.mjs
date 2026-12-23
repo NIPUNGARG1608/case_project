@@ -18,7 +18,7 @@ const guest=await call("/",{},"",noCode);assert.equal(guest.status,200);
 assert.equal((await call("/api/records",{},guest.headers.get("set-cookie").split(";")[0],noCode)).status,200);
 assert.equal((await call("/api/records",{headers:{"oai-authenticated-user-id":"pretend-owner"}})).status,401);
 assert.equal((await call("/api/records",{},cookie.slice(0,-1)+(cookie.endsWith("a")?"b":"a"))).status,401);
-r=await call("/",{},cookie);assert.equal(r.status,200);assert.match(await r.text(),/Praxis/);
+r=await call("/",{},cookie);assert.equal(r.status,200);assert.match(await r.text(),/Casepeak/);
 r=await call("/app.js",{},cookie);assert.equal(r.status,200);const clientScript=await r.text();assert.doesNotThrow(()=>new Script(clientScript));assert.equal(/[^\x00-\x7F]/.test(clientScript),false);
 r=await call("/api/records",{},cookie);const data=await r.json();assert.equal(data.records.length,13);assert.equal(new Set(data.records.map(r=>r.id)).size,13);assert.ok(data.records.every(r=>r.url.startsWith("https://")));
 r=await call("/api/workspace",{method:"PUT",body:JSON.stringify({saved:["amul","invalid"],title:"Test",notes:"note",evidence:[]})},cookie);assert.equal(r.status,200);
@@ -206,3 +206,9 @@ assert.match(trial([],"Estimate {F999}").executive_recommendation.observation,/I
 assert.match(trial([],"Raise by 15 bp").executive_recommendation.observation,/Insufficient/);
 console.log("PASS: scales, percentages, gaps, cumulative limits, date screening, rejected estimates and missing question IDs.");
 
+
+assert.equal(new Script("peakMargin(200)").runInContext(uiContext),0);
+assert.equal(new Script("peakMargin(240)").runInContext(uiContext),12000);
+assert.equal(new Script("peakMargin(0)").runInContext(uiContext),-60000);
+assert.match(home,/Try demo/);
+console.log("PASS: Casepeak demo loss, break-even and profit.");

@@ -110,7 +110,7 @@ export default {
    if(p==="/style.css")return new Response(CSS,{headers:{"Content-Type":"text/css;charset=utf-8","X-Content-Type-Options":"nosniff"}});
    const user=await identity(request,env);
    if(p==="/"||p==="/index.html")return await openStudio(env,u,user);
-   if(!user&&p.startsWith("/api/"))return json({error:"Open Praxis in this browser and enable cookies to start a workspace."},401);
+   if(!user&&p.startsWith("/api/"))return json({error:"Open Casepeak in this browser and enable cookies to start a workspace."},401);
    if(p==="/app.js")return new Response(APP,{headers:{"Content-Type":"text/javascript;charset=utf-8","X-Content-Type-Options":"nosniff"}});
    if(p==="/api/records"&&method==="GET")return json({records:RECORDS});
    if(p==="/api/integrations"&&method==="GET")return json(Object.fromEntries(Object.entries(providers).map(([k,v])=>[k,v.ready(env)])));
