@@ -212,3 +212,13 @@ assert.equal(new Script("peakMargin(240)").runInContext(uiContext),12000);
 assert.equal(new Script("peakMargin(0)").runInContext(uiContext),-60000);
 assert.match(home,/Try demo/);
 console.log("PASS: Casepeak demo loss, break-even and profit.");
+
+assert.equal((await call("/showcase")).status,200);
+const labCode=await(await call("/lab.js")).text();
+new Script(labCode);
+const model=new Script(labCode.split("function plot(")[0]+";({calc,initial})").runInNewContext();
+assert.equal(model.calc(model.initial).diff,7000);
+assert.equal(model.calc({...model.initial,cups:90,extra:15}).diff,-33500);
+assert.equal(model.calc({...model.initial,q:120}).cross,null);
+assert.ok(model.calc(model.initial,112).diff<0&&model.calc(model.initial,113).diff>0);
+console.log("Decision Lab verified");

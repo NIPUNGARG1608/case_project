@@ -107,6 +107,8 @@ export default {
  async fetch(request,env){
   const u=new URL(request.url),p=u.pathname,method=request.method;
   try{
+   if(p==="/showcase"||p==="/showcase/")return page(LAB);
+   if(p==="/lab.js"||p==="/showcase/lab.js")return new Response(LAB_JS,{headers:{"Content-Type":"text/javascript;charset=utf-8"}});
    if(p==="/style.css")return new Response(CSS,{headers:{"Content-Type":"text/css;charset=utf-8","X-Content-Type-Options":"nosniff"}});
    const user=await identity(request,env);
    if(p==="/"||p==="/index.html")return await openStudio(env,u,user);
