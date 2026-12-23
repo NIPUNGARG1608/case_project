@@ -49,11 +49,11 @@ globalThis.fetch=async(url,opts)=>{const uri=new URL(url),host=uri.hostname,body
  if(host==="api.openalex.org")return new Response(JSON.stringify({results:[{display_name:"Study",publication_year:2024,id:"https://openalex.org/W1",abstract_inverted_index:{"Evidence":[0],"from":[1],"abstract":[2]}}]}));
  if(host==="api.gdeltproject.org")return new Response(JSON.stringify({articles:[{title:"News",url:"https://example.org/news"}]}));
  if(host==="api.tavily.com")return new Response(JSON.stringify({results:[{title:"Alternative search",url:"https://example.org/tavily",content:"Test Cooperative pooled its cold storage facilities. Alternate fixture."}]}));
- if(host==="google.serper.dev")return new Response(JSON.stringify({organic:[{title:"Serper candidate",link:"https://example.org/serper",snippet:"Test Cooperative pooled its cold storage facilities."}]}));
+ if(host==="google.serper.dev")return new Response(JSON.stringify({organic:[{title:"Discovery only",link:"https://example.org/unread"},{title:"Serper candidate",link:"https://example.org/serper",snippet:"Test Cooperative pooled its cold storage facilities."}]}));
  if(host==="archive.org")return new Response(JSON.stringify({archived_snapshots:{}}));
  throw Error("Unexpected network call "+host);};
 try{
- r=await post(investigation);assert.equal(r.status,200);const result=await r.json();assert.equal(result.coverage.rounds,1);assert.ok(result.coverage.discovered>20);assert.equal(result.coverage.sources,11);assert.ok(result.report.cases.length>5);assert.ok(result.report.cases.every(c=>!/(Fabricated|Generic scenario|Unrelated generic|Invented)/.test(c.name)));assert.ok(result.report.cases.every(c=>c.fit==="direct"&&c.source_quote&&c.match_reason));assert.equal(result.report.assessment.evidence.length,1);assert.equal(result.report.cases[0].framework.classification,"analyst inference");assert.equal(result.report.common_weaknesses.length,0);assert.equal(aiCalls,2);assert.equal(exaCalls,4);assert.ok(extractCalls>=1);assert.ok(result.coverage.providers.includes("tavily"));assert.ok(result.coverage.providers.includes("serper"));assert.ok(result.coverage.providers.includes("openalex"));assert.equal(result.coverage.complete,false);assert.ok(result.coverage.remaining>0);
+ r=await post(investigation);assert.equal(r.status,200);const result=await r.json();assert.equal(result.coverage.rounds,1);assert.ok(result.coverage.discovered>20);assert.equal(result.coverage.sources,11);assert.ok(result.report.cases.length>5);assert.ok(result.report.cases.every(c=>!/(Fabricated|Generic scenario|Unrelated generic|Invented)/.test(c.name)));assert.ok(result.report.cases.every(c=>c.fit==="direct"&&c.source_quote&&c.match_reason));assert.equal(result.report.assessment.evidence.length,1);assert.equal(result.report.cases[0].framework.classification,"analyst inference");assert.equal(result.report.common_weaknesses.length,0);assert.equal(aiCalls,2);assert.equal(exaCalls,4);assert.ok(!result.activity.some(a=>a.provider==="gdelt"));assert.ok(extractCalls>=1);assert.ok(result.coverage.providers.includes("tavily"));assert.ok(result.coverage.providers.includes("serper"));assert.ok(result.coverage.providers.includes("openalex"));assert.equal(result.coverage.complete,false);assert.ok(result.coverage.remaining>0);
  const poison=structuredClone(result);poison.candidates[0].excerpt="altered";assert.equal((await post({previous:poison})).status,400);assert.equal((await post({previous:result},other)).status,400);
  throttle=true;r=await post({previous:result});assert.equal(r.status,200);const partial=await r.json();assert.equal(partial.coverage.rounds,2);assert.equal(partial.coverage.sources,result.coverage.sources);assert.ok(partial.pendingIds.length>0);assert.ok(partial.errors.some(e=>e.includes("rate limit")));assert.ok(searches.some(q=>q.includes("new named lead")));const callsBefore=exaCalls,extractBefore=extractCalls;
  r=await post({previous:partial});assert.equal(r.status,200);const deeper=await r.json();assert.equal(exaCalls,callsBefore);assert.equal(extractCalls,extractBefore);assert.equal(deeper.coverage.rounds,2);assert.equal(deeper.coverage.sources,22);assert.ok(deeper.report.cases.length>result.report.cases.length);assert.equal(deeper.pendingIds.length,0);assert.ok(deeper.sources.every(s=>s.analyzed));assert.ok(new Set(deeper.candidates.map(s=>s.url)).size===deeper.candidates.length);forceFocused=true;r=await post(investigation);const focused=await r.json();assert.equal(focused.report.cases[0].name,"Focused recovered case");assert.equal(focused.caseScreening.accepted,1);assert.equal(focused.coverage.sources,11);
@@ -222,3 +222,19 @@ assert.equal(model.calc({...model.initial,cups:90,extra:15}).diff,-33500);
 assert.equal(model.calc({...model.initial,q:120}).cross,null);
 assert.ok(model.calc(model.initial,112).diff<0&&model.calc(model.initial,113).diff>0);
 console.log("Decision Lab verified");
+{
+ let primary=0,backup=0;
+ globalThis.fetch=async()=>{primary++;return new Response("{}",{status:429})};
+ try{
+  const failover={...integrationEnv,AI:{run:async(model,req)=>{backup++;assert.equal(req.response_format.type,"json_schema");return {response:goodNote}}}};
+  const done=await(await post(readingFixture,cookie,failover)).json();
+  assert.equal(done.reading.done,1);assert.equal(done.errors.length,0);
+  assert.equal(primary,1);assert.equal(backup,1);
+  const paused=await(await post(readingFixture,cookie,{...failover,AI:{run:async()=>({response:{}})}})).json();
+  assert.equal(paused.reading.done,0);assert.equal(paused.retryAfter,60);assert.equal(primary,1);
+  uiContext.failedCase=paused;
+  const notes=new Script("caseNotices(failedCase).join(' ')").runInContext(uiContext);
+  assert.match(notes,/Resume reading/);assert.doesNotMatch(notes,/Groq|GDELT|quota|limit/i);
+  console.log("PASS: automatic fallback, cooldown, invalid backup rejection and user-facing recovery.");
+ }finally{globalThis.fetch=nativeFetch}
+}

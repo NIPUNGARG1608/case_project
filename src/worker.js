@@ -115,7 +115,7 @@ export default {
    if(!user&&p.startsWith("/api/"))return json({error:"Open Casepeak in this browser and enable cookies to start a workspace."},401);
    if(p==="/app.js")return new Response(APP,{headers:{"Content-Type":"text/javascript;charset=utf-8","X-Content-Type-Options":"nosniff"}});
    if(p==="/api/records"&&method==="GET")return json({records:RECORDS});
-   if(p==="/api/integrations"&&method==="GET")return json(Object.fromEntries(Object.entries(providers).map(([k,v])=>[k,v.ready(env)])));
+   if(p==="/api/integrations"&&method==="GET")return json({workersAI:backupReady(env),...Object.fromEntries(Object.entries(providers).map(([k,v])=>[k,v.ready(env)]))});
    if(p==="/api/investigate"&&method==="POST")return await investigate(request,env,u,user);
    if(p==="/api/workspace"){
     if(!await ensureSchema(env))return method==="GET"?json({available:false,data:null}):json({error:"Cloud workspace unavailable; device-local save retained."},503);

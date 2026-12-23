@@ -16,11 +16,46 @@ function urlkey(raw){try{const u=new URL(raw);u.hash="";for(const k of [...u.sea
 const ckey=x=>x?.key||urlkey(x?.url);
 function publicUrl(raw){const url=safeUrl(raw);if(!url)return "";try{const u=new URL(url),h=u.hostname.toLowerCase();if(u.username||u.password||u.port||!h.includes(".")||h.endsWith(".local")||h.endsWith(".internal")||/^\d+(\.\d+){3}$/.test(h)||h.includes(":"))return "";return url}catch{return ""}}
 function validDocumentNote(value,schema){
- if(schema.type==="string")return typeof value==="string";
+ if(schema.type==="string")return typeof value==="string"&&(!schema.enum||schema.enum.includes(value));
  if(schema.type==="array")return Array.isArray(value)&&value.every(v=>validDocumentNote(v,schema.items));
  return !!value&&typeof value==="object"&&!Array.isArray(value)&&Object.entries(schema.properties).every(([k,v])=>validDocumentNote(value[k],v));
 }
+// Keep the backup bounded even on a paid account. No client can select a model.
+function backupReady(env){return !!env.AI?.run&&env.WORKERS_AI_ENABLED!=="false"}
+async function backupInference(env,system,input,schema,maxTokens){
+ const messages=[{role:"system",content:system+" Return a concise JSON object matching the schema. Use empty arrays for missing evidence."},{role:"user",content:JSON.stringify(input)}];
+ const request={messages,temperature:0.2,max_tokens:maxTokens,response_format:{type:"json_schema",json_schema:schema}};
+ const day=new Date().toISOString().slice(0,10);
+ const cost=Math.ceil((new TextEncoder().encode(JSON.stringify(request)).length+512)*0.027+maxTokens*0.206);
+ if(cost>8500)throw Error("Input too large");
+ const ticket=await env.DB.prepare("INSERT INTO usage(provider,period,count) VALUES(?,?,?) ON CONFLICT(provider,period) DO UPDATE SET count=count+excluded.count WHERE count+excluded.count<=8500 RETURNING count").bind("workers_ai_estimate",day,cost).first();
+ if(!ticket)throw Error("Backup unavailable");
+ const result=await env.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast",request);
+ const data=typeof result.response==="string"?JSON.parse(result.response):result.response;
+ if(!validDocumentNote(data,schema))throw Error("Invalid backup response");
+ return data;
+}
+let groqCooldown=0;
 async function groq(env,system,input,name,schema,maxTokens){
+ if(!backupReady(env))return primaryInference(env,system,input,name,schema,maxTokens);
+ let failure=Object.assign(Error("Analysis temporarily busy"),{rate:true});
+ if(providers.groq.ready(env)&&Date.now()>=groqCooldown){
+  try{return await primaryInference(env,system,input,name,schema,maxTokens)}
+  catch(e){
+   if(/declined|content policy/i.test(e.message))throw e;
+   failure=e;
+   if(e.rate)groqCooldown=Date.now()+60000;
+  }
+ }
+ // A local query plan leaves the backup budget available for reading and evidence.
+ if(name==="research_plan")return {};
+ try{
+  const value=await backupInference(env,system,input,schema,maxTokens);
+  if(name==="document_read"&&![value.summary,value.decision].some(v=>v.trim()))throw Error("Empty reading");
+  return value;
+ }catch{throw failure}
+}
+async function primaryInference(env,system,input,name,schema,maxTokens){
  if(!providers.groq.ready(env))throw Error("Groq is not configured or enabled.");
  const reading=name==="document_read";
  for(let attempt=0;attempt<(reading?2:1);attempt++){
@@ -171,18 +206,22 @@ function selectBatch(d){
 function fallbackQueries(d){const base=txt(d.mechanism||arr(d.reading?.notes).map(n=>n.decision).filter(Boolean)[0]||d.brief.problem,125),region=txt(d.brief.region,35),period=txt(d.brief.period,30),context=[region,period].filter(Boolean).join(" ");return unique([`${base} ${context} historical case studies`,`${base} ${context} primary reports documented results`,`${base} ${context} failure counterexamples`,`${base} ${context} comparative empirical research`,...arr(d.report?.unknowns).slice(0,2).map(x=>txt(base+" "+x,180))]).map(q=>txt(q,180));}
 async function runDiscovery(d,env){
  d.rounds++;let proposed=[];const seen=new Set(d.queries.map(qkey));
- if(d.rounds===1){try{const p=await groq(env,planPrompt,{...briefContext(d),actual_decision:d.decision?.decision_question||arr(d.reading?.notes).map(n=>n.decision).filter(Boolean).join("; ")},"research_plan",planSchema,650);d.mechanism=txt(p.mechanism,350);d.scopeTerms=unique(arr(p.scope_terms).map(x=>txt(x,65))).slice(0,10);d.scholarQuery=txt(p.scholar_query,140);d.newsQuery=txt(p.news_query,120);proposed=unique([p.response_query,p.outcome_query,...arr(p.queries)])}catch(e){d.errors.push("Query planning: "+txt(e.message,200))}}
+ if(d.rounds===1){try{const p=await groq(env,planPrompt,{...briefContext(d),actual_decision:d.decision?.decision_question||arr(d.reading?.notes).map(n=>n.decision).filter(Boolean).join("; ")},"research_plan",planSchema,650);d.mechanism=txt(p.mechanism,350);d.scopeTerms=unique(arr(p.scope_terms).map(x=>txt(x,65))).slice(0,10);d.scholarQuery=txt(p.scholar_query,140);d.newsQuery=txt(p.news_query,120);proposed=unique([p.response_query,p.outcome_query,...arr(p.queries)])}catch(e){proposed=[]}}
  else proposed=arr(d.report?.next_queries);
  const initial=unique([...proposed,...fallbackQueries(d)].map(q=>txt(q,180))).filter(q=>q&&!seen.has(qkey(q))&&seen.add(qkey(q))).slice(0,d.rounds===1?4:3);d.priorityQueries=unique([...(d.rounds===1?[]:arr(d.priorityQueries)),...initial.slice(0,2)]).slice(-4);
  const jobs=[];const web=["exa","tavily","serper","brave"].filter(k=>providers[k].ready(env));
- const record=async(provider,q,fn)=>{try{const result=await fn();d.activity.push({round:d.rounds,provider,query:q,count:result.length,status:"ok"});return result}catch(e){d.activity.push({round:d.rounds,provider,query:q,count:0,status:"unavailable"});d.errors.push(provider+": "+txt(e.message,180));return []}};
+ const record=async(provider,q,fn)=>{try{const result=await fn();d.activity.push({round:d.rounds,provider,query:q,count:result.length,status:"ok"});return result}catch(e){d.activity.push({round:d.rounds,provider,query:q,count:0,status:"unavailable"});return []}};
  for(const q of initial){const provider=web.includes("exa")?"exa":web[0];if(provider)jobs.push(()=>record(provider,q,()=>provider==="exa"?exaEvidence(env,q):alternativeEvidence(env,provider,q)))}
  for(const provider of web.filter(k=>k!=="exa"&&k!==(!web.includes("exa")?web[0]:""))){const q=initial[provider==="serper"?Math.min(1,initial.length-1):0];if(q)jobs.push(()=>record(provider,q,()=>alternativeEvidence(env,provider,q)))}
  // Diverse scholarly evidence is not dependent on a web-search provider.
  const academic=d.rounds===1?(d.scholarQuery||txt(d.brief.problem,150)):txt(initial[0]||d.mechanism||d.brief.problem,150);
  if(academic&&!d.activity.some(x=>x.provider==="openalex"&&qkey(x.query)===qkey(academic)&&x.status==="ok"))jobs.push(()=>record("openalex",academic,()=>scholarlyEvidence(env,academic)));
- if(d.rounds===1){const q=d.newsQuery||txt(d.brief.problem,120);jobs.push(()=>record("gdelt",q,()=>alternativeEvidence(env,"gdelt",q)))}
+ 
  const groups=[];for(let i=0;i<jobs.length;i+=5)groups.push(...await Promise.all(jobs.slice(i,i+5).map(f=>f())));
+ if(d.rounds===1&&!groups.some(group=>group.some(x=>x.excerpt&&x.kind!=="scholarly abstract"))){
+  const q=d.newsQuery||txt(d.brief.problem,120);
+  groups.push(await record("gdelt",q,()=>alternativeEvidence(env,"gdelt",q)));
+ }
  const priorCount=d.candidates.length;addCandidates(d,groups);d.queries=unique([...d.queries,...initial,...d.activity.filter(a=>a.round===d.rounds&&!["archive","exa_contents"].includes(a.provider)).map(a=>a.query)]);
  await extractMissing(d,env,record);
  d.lastDiscovery=d.candidates.length-priorCount;d.noNewRounds=d.lastDiscovery?0:d.noNewRounds+1;
@@ -229,7 +268,7 @@ async function investigate(request,env,u,user){
  const text=await request.text();if(text.length>MAX_STATE)return json({error:"This research session exceeds its temporary document budget. Export the brief and start a narrower investigation."},413);
  let body;try{body=JSON.parse(text)}catch{return json({error:"Invalid research brief."},400)}
  if(!["exa","tavily","serper","brave"].some(p=>providers[p].ready(env)))return json({error:"Live web search is paused. Configure a search provider and a positive request limit."},503);
- if(!providers.groq.ready(env))return json({error:"The Groq reasoning engine is not configured or enabled."},503);
+ if(!providers.groq.ready(env)&&!backupReady(env))return json({error:"Analysis is temporarily unavailable. Please try again later."},503);
  let d;
  if(body?.previous){d=await unseal(body.previous,env,user);if(!d)return json({error:"This continuation expired or was changed. Start a new investigation."},400);if(!d.coverage?.canContinue&&body.action!=="decision")return json({error:d.coverage?.stopReason||"No additional evidence to analyse."},409);d.errors=[];d.retryAfter=0;
   if(d.researchVersion!==RESEARCH_VERSION)return json({error:"This report uses an older verification format. Start a fresh case."},409);
