@@ -238,3 +238,12 @@ console.log("Decision Lab verified");
   console.log("PASS: automatic fallback, cooldown, invalid backup rejection and user-facing recovery.");
  }finally{globalThis.fetch=nativeFetch}
 }
+{
+ const sample=audit.caseIndex({brief:{problem:"Analyse the submitted case or solution"},document:{units:[{id:"D1",label:"Page 1",text:"We advise before the April\n2026 meeting.\nCumulative change of more than 50 bp by May\n2026 is unacceptable.\nGuiding Questions\n1.\nEntry decision\nShould we enter,\nor wait?\nWhat about\ngrowth?"},{id:"D2",label:"Page 2",text:"2.\nDemand\nTest the\nhypothesis."}]}},[{id:"S1",date:"2026-03-20",analyzed:true,excerpt:"Earlier"},{id:"S2",date:"2026-04-07",analyzed:true,excerpt:"Later"}]);
+ assert.equal(sample.questions.length,2);
+ assert.match(sample.questions[0].text,/or wait.*growth/);
+ assert.equal(sample.constraints.length,1);
+ assert.match(sample.constraints[0].text,/May 2026/);
+ assert.equal(sample.decisionDate,"2026-04-01");assert.equal(sample.eligible.length,1);
+ console.log("PASS: wrapped questions across pages, cumulative window, pre-meeting screening.");
+}
