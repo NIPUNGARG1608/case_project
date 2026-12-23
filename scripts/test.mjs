@@ -229,9 +229,11 @@ console.log("Decision Lab verified");
   const failover={...integrationEnv,AI:{run:async(model,req)=>{backup++;assert.equal(req.response_format.type,"json_schema");return {response:goodNote}}}};
   const done=await(await post(readingFixture,cookie,failover)).json();
   assert.equal(done.reading.done,1);assert.equal(done.errors.length,0);
-  assert.equal(primary,1);assert.equal(backup,1);
+  assert.equal(primary,2);assert.equal(backup,1);
   const paused=await(await post(readingFixture,cookie,{...failover,AI:{run:async()=>({response:{}})}})).json();
-  assert.equal(paused.reading.done,0);assert.equal(paused.retryAfter,60);assert.equal(primary,1);
+  assert.equal(paused.reading.done,0);assert.equal(paused.retryAfter,60);assert.equal(primary,2);
+  const indexed=await(await post({mode:"solve",documents:[{name:"case.txt",units:[{label:"Page 1",text:"Guiding questions\n1. Should the shop expand to a neighboring city?\n2. How should it measure demand?"}]}]},cookie,{...failover,AI:{run:async()=>({response:{}})}})).json();
+  assert.ok(indexed.reading.local);assert.equal(indexed.audit.questions.length,2);
   uiContext.failedCase=paused;
   const notes=new Script("caseNotices(failedCase).join(' ')").runInContext(uiContext);
   assert.match(notes,/Resume reading/);assert.doesNotMatch(notes,/Groq|GDELT|quota|limit/i);
@@ -246,4 +248,21 @@ console.log("Decision Lab verified");
  assert.match(sample.constraints[0].text,/May 2026/);
  assert.equal(sample.decisionDate,"2026-04-01");assert.equal(sample.eligible.length,1);
  console.log("PASS: wrapped questions across pages, cumulative window, pre-meeting screening.");
+}
+{
+ const ctx=createContext({TextEncoder,URL,AbortSignal,console,crypto,Response,fetch:async()=>{throw Error("No network")}});
+ const script=["investigate","case-engine"].map(n=>readFileSync(new URL("../src/"+n+".js",import.meta.url),"utf8")).join("\n");
+ new Script(script+"\ngroq=(...args)=>model(...args)").runInContext(ctx);
+ const d={brief:{mode:"solve",problem:"Decision date: 2026-03-01. Should we expand?"},sources:[{id:"S1",excerpt:"Local demand weakened.",date:"2025",analyzed:true}],errors:[],document:{units:[]}};
+ ctx.model=async(env,prompt,context,name,schema)=>{
+   assert.ok(schema.properties.answers.properties.Q1);
+   return {executive_recommendation:{observation:"Trial a temporary site first.",basis:"proposal",evidence:["S1"]},answers:{Q1:{answer:"Run a temporary pop-up before committing.",reasoning:"Demand has weakened, increasing lease risk.",limitation:"Review paid demand after the trial.",evidence:["S1"]}}};
+ };
+ await ctx.buildCaseDecision(d,{});
+ assert.equal(d.decision.answers.length,1);assert.ok(!d.decision.answers[0].unresolved);assert.equal(d.decision.cited,1);
+ const good=d.decision;
+ ctx.model=async()=>{throw Object.assign(Error("Busy"),{rate:true})};
+ await ctx.buildCaseDecision(d,{});
+ assert.equal(d.decision,good);assert.equal(d.retryAfter,60);
+ console.log("PASS: keyed answer synthesis and draft preservation on refresh failure.");
 }

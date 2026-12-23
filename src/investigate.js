@@ -31,11 +31,17 @@ async function backupInference(env,system,input,schema,maxTokens){
  const ticket=await env.DB.prepare("INSERT INTO usage(provider,period,count) VALUES(?,?,?) ON CONFLICT(provider,period) DO UPDATE SET count=count+excluded.count WHERE count+excluded.count<=8500 RETURNING count").bind("workers_ai_estimate",day,cost).first();
  if(!ticket)throw Error("Backup unavailable");
  const result=await env.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast",request);
+ // Reconcile conservative reservations with actual metered token counts when available.
+ const {prompt_tokens:pin,completion_tokens:pout}=result.usage||{};
+ if(Number.isSafeInteger(pin)&&pin>0&&Number.isSafeInteger(pout)&&pout>=0){
+  const actual=Math.ceil(pin*0.027+pout*0.206);
+  if(actual<cost)await env.DB.prepare("UPDATE usage SET count=count-? WHERE provider=? AND period=? AND count>=?").bind(cost-actual,"workers_ai_estimate",day,cost).run().catch(()=>{});
+ }
  const data=typeof result.response==="string"?JSON.parse(result.response):result.response;
  if(!validDocumentNote(data,schema))throw Error("Invalid backup response");
  return data;
 }
-let groqCooldown=0;
+let groqCooldown=0,smallCooldown=0;
 async function groq(env,system,input,name,schema,maxTokens){
  if(!backupReady(env))return primaryInference(env,system,input,name,schema,maxTokens);
  let failure=Object.assign(Error("Analysis temporarily busy"),{rate:true});
@@ -49,18 +55,22 @@ async function groq(env,system,input,name,schema,maxTokens){
  }
  // A local query plan leaves the backup budget available for reading and evidence.
  if(name==="research_plan")return {};
+ if(providers.groq.ready(env)&&Date.now()>=smallCooldown&&(failure.rate||failure.split||/timeout|output budget|incomplete|HTTP 5/i.test(failure.message))){
+  try{return await primaryInference(env,system,input,name,schema,maxTokens,"openai/gpt-oss-20b")}
+  catch(e){if(/declined/i.test(e.message))throw e;if(e.rate)smallCooldown=Date.now()+60000;}
+ }
  try{
   const value=await backupInference(env,system,input,schema,maxTokens);
   if(name==="document_read"&&![value.summary,value.decision].some(v=>v.trim()))throw Error("Empty reading");
   return value;
  }catch{throw failure}
 }
-async function primaryInference(env,system,input,name,schema,maxTokens){
+async function primaryInference(env,system,input,name,schema,maxTokens,model="openai/gpt-oss-120b"){
  if(!providers.groq.ready(env))throw Error("Groq is not configured or enabled.");
  const reading=name==="document_read";
  for(let attempt=0;attempt<(reading?2:1);attempt++){
   if(!await reserve(env,"groq"))throw Error("Casepeak AI quota reached. Progress is retained in this tab.");
-  const payload={model:"openai/gpt-oss-120b",messages:[{role:"system",content:system},{role:"user",content:JSON.stringify(input)}],reasoning_effort:"low",max_completion_tokens:maxTokens,temperature:0.2,response_format:{type:"json_schema",json_schema:{name,strict:true,schema}}};
+  const payload={model,messages:[{role:"system",content:system},{role:"user",content:JSON.stringify(input)}],reasoning_effort:"low",max_completion_tokens:maxTokens,temperature:0.2,response_format:{type:"json_schema",json_schema:{name,strict:true,schema}}};
   if(attempt){
    payload.response_format={type:"json_object"};
    payload.messages[0].content+=" Return only one concise JSON object matching this schema. Use empty arrays for missing data. "+JSON.stringify(schema);
@@ -274,7 +284,18 @@ async function investigate(request,env,u,user){
   if(d.researchVersion!==RESEARCH_VERSION)return json({error:"This report uses an older verification format. Start a fresh case."},409);
  }
  else{const problem=txt(body?.problem,6000),recommendation=txt(body?.recommendation,3000),region=txt(body?.region,140),period=txt(body?.period,140),mode=["solve","review","precedents"].includes(body?.mode)?body.mode:"precedents";let document;try{document=normalizeDocuments(body?.documents)}catch(e){return json({error:e.message},400)}if(problem.length<12&&!document.chars&&recommendation.length<12)return json({error:"Describe the case or attach a document with selectable text."},400);if(mode==="review"&&!document.chars&&recommendation.length<12&&problem.length<12)return json({error:"Attach the existing solution or paste it for review."},400);d={researchVersion:RESEARCH_VERSION,scopeTerms:[],brief:{problem:problem||"Analyse the submitted case or solution",recommendation,region,period,mode},document,reading:document.chars?{total:documentChunks(document).length,done:0,notes:[]}:null,decision:null,mechanism:"",scholarQuery:"",newsQuery:"",queries:[],activity:[],candidates:[],sources:[],report:null,errors:[],pendingIds:[],rounds:0,analysisRounds:0,noNewRounds:0,lastDiscovery:0,retryAfter:0};}
- if(d.reading&&d.reading.done<d.reading.total){await advanceDocument(d,env);updateCoverage(d);d.coverage.canContinue=true;d.coverage.stopReason="";return json(await seal(d,env,user));}
+ if(d.reading&&d.reading.done<d.reading.total){
+   await advanceDocument(d,env);
+   if(d.retryAfter&&backupReady(env)&&d.brief.mode==="solve"&&d.document.chars<=20000){
+     const idx=caseIndex(d);
+     if(idx.questions.length){
+       d.reading.local=true;
+       d.reading.done=d.reading.total;d.errors=[];d.retryAfter=0;
+       d.reading.notes.push({summary:"Indexed original text without AI summarisation.",decision:idx.questions[0].text,units:d.document.units.map(u=>u.id),constraints:idx.constraints.map(k=>k.text),tasks:idx.questions.map(q=>q.text),objectives:[],claims:[],solution_elements:[],gaps:[],frameworks:[]});
+       d.audit={questions:idx.questions,constraints:idx.constraints,decisionDate:idx.decisionDate,flags:idx.flags};
+     }
+   }
+   updateCoverage(d);d.coverage.canContinue=true;d.coverage.stopReason="";return json(await seal(d,env,user));}
  if(body.action==="decision"){
   const previous=d.decision;
   await buildCaseDecision(d,env);
@@ -306,6 +327,7 @@ async function investigate(request,env,u,user){
  }
  updateCoverage(d);
  // Retain a dated draft until a replacement is available.
+ if(!d.coverage.sources&&d.document?.chars){const idx=caseIndex(d);d.audit={questions:idx.questions,constraints:idx.constraints,decisionDate:idx.decisionDate,flags:idx.flags}}
  if(!d.sources.length)d.errors.push("No usable excerpts yet. Search coverage is incomplete; try a narrower question or search deeper.");
  if(JSON.stringify(d).length>MAX_STATE-10000){d.coverage.canContinue=false;d.coverage.stopReason="Temporary session size limit reached. Export this investigation and start a new one.";}
  return json(await seal(d,env,user));
