@@ -289,3 +289,14 @@ console.log("Decision Lab verified");
  assert.equal(audit.resolveQuestionNumbers("Raise by 25%.",model.questions[0],model),"Raise by 25%.");
  console.log("PASS: exact question-bound measurements only.");
 }
+
+{
+ const {caseIndex,enrichDraft,reviewPlan}=audit;
+const sample={brief:{problem:"Before the December 2026 meeting.\nReserve cover must not fall below 9 months of imports.\nAt most 30,000 crore for support.\nCumulative change above 50 bp is too high.\nGuiding Questions\n1.\nShould we hike by 25 bp?\n2.\nShould we sell reserves?"}};
+const index=caseIndex(sample);
+const v={answers:index.questions.map(q=>({answer:q.id==="Q1"?"Hold the benchmark rate.":"Protect the floor first.",reasoning:"Limit the exposure.",limitation:"Check new data.",evidence:[],documents:[]})),calculations:[],facts:index.facts,requirements:index,constraint_checks:index.constraints.map(k=>k.text+" - Unverified. Specify the binding limit and proposed action."),executive_recommendation:{observation:"Hold"}};
+enrichDraft(v);
+const plan=reviewPlan(v);
+if(plan.risks.length!==3||!v.constraint_checks.join(" ").includes("300 billion")||!v.constraint_checks.join(" ").includes("at most 25 bp")||!v.executive_recommendation.observation.includes("Protect the floor"))throw Error("Missing derived constraint guidance");
+ console.log("PASS: derived decision checklist and conditional limit guidance.");
+}

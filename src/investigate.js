@@ -306,7 +306,9 @@ async function investigate(request,env,u,user){
    }
    updateCoverage(d);d.coverage.canContinue=true;d.coverage.stopReason="";return json(await seal(d,env,user));}
  if(body.action==="plan"){
-   try{await extendMemo(d,env)}catch{return json({error:"The plan did not pass review. Your recommendation is unchanged. Try again shortly."},503)}
+   if(!d.decision||d.brief.mode!=="solve"||d.decision.answers.some(a=>a.unresolved))return json({error:"Complete your answers before planning."},409);
+   enrichDraft(d.decision);
+   try{await extendMemo(d,env);delete d.decision.planSource}catch{if(!d.decision.implementation?.length)Object.assign(d.decision,reviewPlan(d.decision))}
    return json(await seal(d,env,user));
  }
  if(body.action==="decision"){
