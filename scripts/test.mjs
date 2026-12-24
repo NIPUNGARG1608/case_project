@@ -266,3 +266,9 @@ console.log("Decision Lab verified");
  assert.equal(d.decision,good);assert.equal(d.retryAfter,60);
  console.log("PASS: keyed answer synthesis and draft preservation on refresh failure.");
 }
+{
+ const fx=audit.caseIndex({brief:{problem:"The central bank held at 4-5%. The policy rate is 6%.\nGuiding Questions\n1. Should we hike by 50 bp? What happens to the interest-rate gap?"}});
+ const output=audit.rateScenarios(fx).join(" ");
+ assert.match(output,/6.5%/);assert.match(output,/100 to 200 bp/);assert.match(output,/50 to 150 bp/);
+ console.log("PASS: rate spread endpoints, asymmetric moves and domestic hike.");
+}

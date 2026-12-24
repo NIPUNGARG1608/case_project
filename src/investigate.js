@@ -289,7 +289,7 @@ async function investigate(request,env,u,user){
  if(!["exa","tavily","serper","brave"].some(p=>providers[p].ready(env)))return json({error:"Live web search is paused. Configure a search provider and a positive request limit."},503);
  if(!providers.groq.ready(env)&&!backupReady(env))return json({error:"Analysis is temporarily unavailable. Please try again later."},503);
  let d;
- if(body?.previous){d=await unseal(body.previous,env,user);if(!d)return json({error:"This continuation expired or was changed. Start a new investigation."},400);if(!d.coverage?.canContinue&&body.action!=="decision")return json({error:d.coverage?.stopReason||"No additional evidence to analyse."},409);d.errors=[];d.retryAfter=0;
+ if(body?.previous){d=await unseal(body.previous,env,user);if(!d)return json({error:"This session expired or could not be verified. Choose Edit current inputs and analyse again. Your attachment stays in this tab."},400);if(!d.coverage?.canContinue&&!["decision","plan"].includes(body.action))return json({error:d.coverage?.stopReason||"No additional evidence to analyse."},409);d.errors=[];d.retryAfter=0;
   if(d.researchVersion!==RESEARCH_VERSION)return json({error:"This report uses an older verification format. Start a fresh case."},409);
  }
  else{const problem=txt(body?.problem,6000),recommendation=txt(body?.recommendation,3000),region=txt(body?.region,140),period=txt(body?.period,140),mode=["solve","review","precedents"].includes(body?.mode)?body.mode:"precedents";let document;try{document=normalizeDocuments(body?.documents)}catch(e){return json({error:e.message},400)}if(problem.length<12&&!document.chars&&recommendation.length<12)return json({error:"Describe the case or attach a document with selectable text."},400);if(mode==="review"&&!document.chars&&recommendation.length<12&&problem.length<12)return json({error:"Attach the existing solution or paste it for review."},400);d={researchVersion:RESEARCH_VERSION,scopeTerms:[],brief:{problem:problem||"Analyse the submitted case or solution",recommendation,region,period,mode},document,reading:document.chars?{total:documentChunks(document).length,done:0,notes:[]}:null,decision:null,mechanism:"",scholarQuery:"",newsQuery:"",queries:[],activity:[],candidates:[],sources:[],report:null,errors:[],pendingIds:[],rounds:0,analysisRounds:0,noNewRounds:0,lastDiscovery:0,retryAfter:0};}
@@ -305,6 +305,10 @@ async function investigate(request,env,u,user){
      }
    }
    updateCoverage(d);d.coverage.canContinue=true;d.coverage.stopReason="";return json(await seal(d,env,user));}
+ if(body.action==="plan"){
+   try{await extendMemo(d,env)}catch{return json({error:"The plan did not pass review. Your recommendation is unchanged. Try again shortly."},503)}
+   return json(await seal(d,env,user));
+ }
  if(body.action==="decision"){
   const previous=d.decision;
   await buildCaseDecision(d,env);
