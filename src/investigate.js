@@ -105,7 +105,7 @@ async function primaryInference(env,system,input,name,schema,maxTokens,model="op
 }
 function candidate(x,provider,query,kind="web excerpt"){
  const url=publicUrl(x.url),title=txt(x.title,260);if(!url||!title)return null;
- return{title,url,key:urlkey(url),date:txt(String(x.date||(!x.date&&title.length>7&&dateBounds(title)?title:"")),40),excerpt:txt(x.excerpt,EXCERPT_SIZE),provider,query,kind};
+ return{title,url,key:urlkey(url),date:txt(String(x.date||""),40),excerpt:txt(x.excerpt,EXCERPT_SIZE),provider,query,kind};
 }
 async function exaEvidence(env,q){
  if(!await reserve(env,"exa"))throw Error("Exa safety quota reached.");
@@ -206,7 +206,7 @@ function selectBatch(d){
  // Mix newly discovered documents with the previous backlog; include scholarly abstracts in the mix.
  const terms=arr(d.scopeTerms).map(x=>qkey(x)).filter(x=>x.length>=4);
  const cutoff=d.brief.mode==="solve"?caseIndex(d).decisionDate:"";
- const rank=c=>{const title=qkey(c.title),excerpt=qkey(c.excerpt);return terms.reduce((score,t)=>score+(title.includes(t)?5:0)+(excerpt.includes(t)?2:0),0)+(c.kind==="scholarly abstract"?-3:1)+(cutoff&&dateBounds(c.date||c.title)?.[1]<=cutoff?6:0)};
+ const rank=c=>{const title=qkey(c.title),excerpt=qkey(c.excerpt);return terms.reduce((score,t)=>score+(title.includes(t)?5:0)+(excerpt.includes(t)?2:0),0)+(c.kind==="scholarly abstract"?-3:1)+(cutoff&&dateBounds(c.date)?.[1]<=cutoff?6:0)};
  const scores=new Map(available.map(c=>[c,rank(c)]));const byScore=(a,b)=>scores.get(b)-scores.get(a);const latest=available.filter(x=>x.discoveredRound===d.rounds).sort(byScore),old=available.filter(x=>x.discoveredRound!==d.rounds).sort(byScore),ordered=[];
  const take=(x)=>{if(x&&!ordered.includes(x)&&ordered.length<BATCH_SIZE)ordered.push(x)};
  // Give response/outcome searches first access to the evidence batch, before broad incident coverage.

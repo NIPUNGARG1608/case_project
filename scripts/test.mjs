@@ -300,3 +300,20 @@ const plan=reviewPlan(v);
 if(plan.risks.length!==3||!v.constraint_checks.join(" ").includes("300 billion")||!v.constraint_checks.join(" ").includes("at most 25 bp")||!v.executive_recommendation.observation.includes("Protect the floor"))throw Error("Missing derived constraint guidance");
  console.log("PASS: derived decision checklist and conditional limit guidance.");
 }
+{
+ const problem="Advise the board before its December 2026 meeting.\nReserve cover must not fall below 9 months of imports.\nCumulative hikes must not exceed 50 bp by February 2027.\nGuiding Questions\n1. Should we hike by 25 bp or hold? Compare growth outcomes.\n2. When should we intervene?\n3. Should taxes change? Compare fiscal effects.\n4. How can we test transmission?\n5. Compare the earlier and later shock.";
+ const brief={problem,mode:"solve"};
+ const idx=audit.caseIndex({brief},[{title:"April 2024",excerpt:"Title only",analyzed:true},{date:"2024-01-01",excerpt:"Dated",analyzed:true}]);
+ assert.equal(idx.questions.length,5);
+ assert.equal(idx.eligible.length,1);
+ assert.match(idx.questions[0].text,/Compare growth/);
+ const v={basedOn:2,eligibleCount:1,decisionDate:idx.decisionDate,requirements:idx,answers:idx.questions.map(q=>({question:q.text,answer:"Wait for clearer evidence.",evidence:["S1"],documents:[],reasoning:"Review demand.",limitation:"Unknown supply."})),facts:idx.facts,executive_recommendation:{observation:"Wait"},constraint_checks:[idx.constraints[0].text+" - Unverified. Check units, scope and direction of the rule.",idx.constraints[1].text+" - Unverified cumulative limit. Establish prior actions, dates, amounts and the counting window."],calculations:[]};
+ audit.enrichDraft(v);
+ assert.match(v.constraint_checks[0],/monthly import bill/);assert.match(v.constraint_checks[1],/at most 25 bp/);
+ const d={brief,decision:v,coverage:{sources:2},sources:[{id:"S1",title:"Study",url:"https://example.org",analyzed:true}]};
+ const md=uiContext.memoText(d);
+ assert.equal((md.match(/^### /gm)||[]).length,5);
+ assert.match(md,/1 eligible by date/);assert.match(md,/S1 \| Analysed/);assert.ok(!md.includes('"answers":'));
+ assert.match(uiContext.decisionView(d),/2 limits to review/);
+ console.log("PASS: five grouped pasted questions, undated titles, actionable limits and readable export.");
+}

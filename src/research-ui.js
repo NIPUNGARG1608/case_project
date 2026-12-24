@@ -85,9 +85,9 @@ const missing=list(v.answers).filter(a=>!answered.includes(a));
 const caution=list(v.flags).filter(x=>!/^Missing, duplicate|^K\d+ /.test(x));
 if(!v.basedOn)caution.unshift("Case-only draft. No external excerpts were analysed. Claims have not been independently verified.");
 else if(!v.cited&&v.decisionDate)caution.unshift("Decision cutoff "+v.decisionDate);
-return (missing.length?'<div class="studio-warning"><strong>Partial draft &#183; '+answered.length+' of '+v.answers.length+' answered</strong>'+textList(missing.map(a=>a.question))+'</div>':"")+
+return '<p class="studio-muted">'+esc(evidenceSummary(v))+'</p>'+(missing.length?'<div class="studio-warning"><strong>Partial draft &#183; '+answered.length+' of '+v.answers.length+' answered</strong>'+textList(missing.map(a=>a.question))+'</div>':"")+
 (!v.cited?'<p class="studio-warning">Case-only proposal. No independent evidence cited.</p>':"")+
-(caution.length?'<details class="studio-item"><summary>Review before using &#183; '+caution.length+'</summary>'+textList(caution)+'</details>':"")+'<div class="studio-decision"><span class="studio-eyebrow">'+esc(v.executive_recommendation.basis)+'</span><h2>'+esc(v.decision_question||"Recommended direction")+'</h2><p>'+esc(v.executive_recommendation.observation)+'</p>'+cite(v.executive_recommendation)+'</div>'+
+(caution.length?'<details class="studio-item"><summary>Review before using &#183; '+caution.length+'</summary>'+textList(caution)+'</details>':"")+'<div class="studio-decision"><span class="studio-eyebrow">'+esc(v.executive_recommendation.basis)+'</span><h2>'+esc(d.brief.mode==="review"?"Assessment":"Recommended direction")+'</h2><p>'+esc(v.executive_recommendation.observation)+'</p>'+cite(v.executive_recommendation)+'</div>'+
 (d.brief.mode==="solve"&&!missing.length&&(!v.implementation?.length||v.planSource)?'<button type="button" class="studio-secondary" id="executionPlan" '+(researchState.pending?"disabled":"")+'>'+(v.planSource?"Retry detailed plan":"Build execution plan and risk matrix")+'</button>':"")+
 (answered.length?section("Answers to the brief",answered.map(a=>'<article class="studio-item"><h3>'+esc(a.question)+'</h3><p>'+esc(a.answer)+'</p>'+p("Reasoning",a.reasoning)+p("What could change the answer",a.limitation)+cite(a)+'</article>').join("")):"")+
 (list(v.facts).length?section("Inputs and dates",'<details><summary>Inspect original measurements</summary>'+textList(v.facts.map(f=>f.id+" | "+f.value+" "+f.unit+" | "+f.origin+" "+f.source+" "+f.page+" | "+f.date+" | "+f.quote))+'</details>'):"")+
@@ -173,4 +173,65 @@ async function readAndSearch(){let d=researchState.data;while(d.reading&&d.readi
 async function runInvestigation(e){e.preventDefault();if(researchState.data||researchState.pending||researchState.uploading)return;retainBrief();let v=researchState.brief;if(v.problem.length<12&&v.recommendation.length<12&&!researchState.files.length){toast("Describe the case or attach a document.");return}researchState.pending=true;researchState.error="";researchState.status=researchState.files.length?"Reading your submitted material":"Finding real-world evidence";researchState.data=null;researchState.tab=v.mode==="precedents"?"cases":"solution";showResearch();try{researchState.data=await requestRound({...v,documents:researchState.files});showResearch(true);await readAndSearch()}catch(e){researchState.error=/quota|rate limit|groq|gdelt|HTTP 429/i.test(e.message)?"Analysis is busy. Your inputs are still here. Try again in a minute.":e.message}finally{researchState.pending=false;showResearch(true)}}
 async function continueInvestigation(){if(researchState.pending||!researchState.data?.coverage.canContinue)return;retainBrief();researchState.pending=true;researchState.error="";researchState.status="Continuing from the previous checkpoint";showResearch(true);try{let wasReading=researchState.data.reading&&researchState.data.reading.done<researchState.data.reading.total;researchState.data=await requestRound({previous:researchState.data});if(wasReading||!researchState.data.rounds||(!researchState.data.decision&&researchState.data.coverage.sources&&researchState.data.brief.mode!=="precedents"))await readAndSearch();}catch(e){researchState.error=/quota|rate limit|groq|gdelt|HTTP 429/i.test(e.message)?"Analysis is busy. Your inputs are still here. Try again in a minute.":e.message}finally{researchState.pending=false;showResearch(true)}}
 async function generateDecision(kind){if(researchState.pending)return;retainBrief();researchState.pending=true;researchState.error="";researchState.status=kind==="plan"?"Building implementation and risk analysis":"Synthesising your recommendation and testing assumptions";researchState.tab="solution";showResearch(true);try{researchState.data=await requestRound({previous:researchState.data,action:kind==="plan"?"plan":"decision"})}catch(e){researchState.error=/quota|rate limit|groq|gdelt|HTTP 429/i.test(e.message)?"Analysis is busy. Your inputs are still here. Try again in a minute.":e.message}finally{researchState.pending=false;showResearch(true)}}
-function exportInvestigation(){const d=researchState.data;if(!d)return;let out=["# Casepeak Case Studio",d.brief.problem,d.brief.recommendation,"## Recommendation",JSON.stringify(d.decision,null,2),"## Precedents and evidence assessment",JSON.stringify(d.report,null,2),"## Source links",...d.sources.map(s=>"- "+s.id+": "+s.title+" - "+s.url),"## Document references",...list(d.document?.units).map(u=>"- "+u.id+": "+u.label),"## Limitations",d.coverage.note,...caseNotices(d)];const url=URL.createObjectURL(new Blob([out.join("\n\n")],{type:"text/markdown;charset=utf-8"})),a=document.createElement("a");a.href=url;a.download="casepeak-case-brief.md";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+function evidenceSummary(v){
+ const open=list(v.constraint_checks).filter(x=>/ - (?:Unverified|breach)/i.test(x)).length;
+ const labels=[v.basedOn+" excerpts analysed"];
+ if(Number.isInteger(v.eligibleCount))labels.push(v.eligibleCount+" eligible by date");
+ labels.push((v.cited||0)+" cited");
+ if(v.decisionDate)labels.push("Cutoff "+v.decisionDate);
+ if(open)labels.push(open+" limits to review");
+ return labels.join(" / ");
+}
+function memoText(d){
+ const v=d.decision,r=d.report;
+ const out=["# Casepeak | Decision brief"];
+ const put=(label,value)=>{if(value)out.push("**"+label+"** "+value)};
+ const sectionList=(name,items)=>{if(list(items).length)out.push("## "+name,items.map(x=>"- "+x).join("\n"))};
+ const citeRow=row=>put("References",[...list(row?.documents),...list(row?.evidence)].join(", "));
+ const records=(name,rows,keys)=>{
+  if(!list(rows).length)return;
+  out.push("## "+name);
+  for(const row of rows){
+   const [heading,...rest]=keys;
+   if(row[heading])out.push("### "+row[heading]);
+   for(const key of rest)put(key.replaceAll("_"," ").replace(/^./,s=>s.toUpperCase()),row[key]);
+   citeRow(row);
+  }
+ };
+ if(d.brief.problem!=="Analyse the submitted case or solution")put("Brief",d.brief.problem);
+ put("Submitted recommendation",d.brief.recommendation);
+ if(v){
+  out.push("## "+(v.decision_question||"Recommendation"),evidenceSummary(v));
+  if(!v.cited)out.push("Case-only proposal. No external evidence cited.");
+  if(v.basedOn<d.coverage.sources)out.push("This draft predates the most recent research.");
+  out.push(v.executive_recommendation.observation);citeRow(v.executive_recommendation);
+  records("Answers to the brief",list(v.answers).filter(a=>!a.unresolved),["question","answer","reasoning","limitation"]);
+  sectionList("Open questions",list(v.answers).filter(a=>a.unresolved).map(a=>a.question));
+  sectionList("Calculations",v.calculations);sectionList("Constraint checks",v.constraint_checks);
+  put("Path to target",v.target_path);
+  records("Causes",v.root_causes,["observation","basis"]);
+  records("Alternatives",v.alternatives,["name","logic","benefits","tradeoffs","conditions"]);
+  if(v.planSource)out.push(v.planSource);
+  records(v.planSource?"Decision review checklist":"Implementation",v.implementation,["phase","action","owner","metric","target"]);
+  records("Risks",v.risks,["risk","likelihood","impact","mitigation"]);
+  records("Frameworks",v.frameworks,["name","application","output","limitations"]);
+  records("Claim review",v.critique,["claim","verdict","gap","improvement","source_quote"]);
+  sectionList("Assumptions",v.assumptions);sectionList("Validation",v.validation);sectionList("Review before use",v.flags);
+  sectionList("Referenced inputs",list(v.facts).filter(f=>new RegExp("\\b"+f.id+"\\b").test(out.join(" "))).map(f=>[f.id,f.value+" "+f.unit,f.currency,f.page,f.date,f.quote].filter(Boolean).join(" | ")));
+ }else{
+  out.push("No completed recommendation in this export.");
+  sectionList("Open questions",list(d.audit?.questions).map(q=>q.text));
+  sectionList("Constraints",list(d.audit?.constraints).map(k=>k.text));
+ }
+ if(r?.assessment?.observation){put("Evidence assessment",r.assessment.observation);citeRow(r.assessment)}
+ records("Precedents",r?.cases,["name","fit","match_reason","problem","approach","rationale","weakness","impact","transfer_conditions","source_quote"]);
+ records("Research frameworks",r?.frameworks,["name","classification","application","output"]);
+ for(const key of ["common_weaknesses","common_solutions","common_impacts","support","counterarguments","legal_flags","recommendations"])
+  records(key.replaceAll("_"," "),r?.[key],["observation"]);
+ sectionList("Research gaps",r?.unknowns);
+ sectionList("Sources",list(d.sources).map(s=>[s.id,s.analyzed?"Analysed":"Pending",s.date||"Undated",s.title,s.url].join(" | ")));
+ sectionList("Document references",list(d.document?.units).map(u=>[u.id,u.file,u.label].filter(Boolean).join(" | ")));
+ sectionList("Coverage",[d.coverage.note,...caseNotices(d)].filter(Boolean));
+ return out.join("\n\n");
+}
+function exportInvestigation(){const d=researchState.data;if(!d)return;const url=URL.createObjectURL(new Blob([memoText(d)],{type:"text/markdown;charset=utf-8"})),a=document.createElement("a");a.href=url;a.download="casepeak-case-brief.md";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}

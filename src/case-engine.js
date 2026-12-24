@@ -60,18 +60,24 @@ function caseIndex(d,sources=[],today=new Date().toISOString().slice(0,10)){
  const heading=/\b(?:guiding questions|questions to answer|deliverables|tasks for participants|key questions|required tasks|discussion questions)\b\s*:?/i;
  const marker=/(?:^|\n)\s*(?:Q(?:uestion)?\s*)?\d{1,2}[.)\:]\s+/gi;
  const grouped=[],loose=[],exactDates=[],meetingDates=[];
- let inTasks=false;
+ let inTasks=false,taskFile;
  for(const u of units){
   const plain=tidy(u.text);
   for(const match of plain.matchAll(/\b(?:decision date|meeting on|decision on|decide by|decision due|vote on)\s*(?:is|:)?\s*([^.;]{4,40})/gi)){
     const v=match[1].match(datePattern)?.[0];if(v)exactDates.push(v);
   }
   for(const m of plain.matchAll(/\b([A-Za-z]{3,9}\s+20\d\d)\s+(?:policy |board |committee )?(?:meeting|vote|decision|hearing|deadline)\b/gi))if(dateBounds(m[1]))meetingDates.push(m[1]);
+  if(u.file!==taskFile)inTasks=false;
+  taskFile=u.id==="brief"?"brief":u.file;
   const section=u.text.split(heading);
+  const priorSection=inTasks;
   if(section.length>1)inTasks=true;
   if(inTasks){
    const body=section.at(-1).split(/\n\s*(?:references|appendix|bibliography|submission guidelines|data tables)\b/i)[0];
    const blocks=body.split(marker);
+   if(blocks.length===1&&priorSection&&grouped.length&&section.length===1&&tidy(body)){
+    grouped.at(-1).text+=" "+tidy(body.replace(/[•●▪]/g," "));
+   }
    if(blocks.length>1){
     if(grouped.length&&section.length===1&&tidy(blocks[0]))grouped.at(-1).text+=" "+tidy(blocks[0]);
     for(const block of blocks.slice(1))add(grouped,block.replace(/[•●▪]/g," "),u,"Q");
@@ -85,7 +91,9 @@ function caseIndex(d,sources=[],today=new Date().toISOString().slice(0,10)){
    if(/\bas of\b/i.test(t))dates.push(...t.match(datePattern)||[]);
   }
  }
- for(const q of grouped.length?[...loose.filter(q=>q.source==="brief"),...grouped]:loose)add(questions,q.text,{id:q.source,label:q.page},"Q");
+ // Do not count the clauses of an already grouped task as new questions.
+ const extras=loose.filter(q=>q.source==="brief"&&!grouped.some(g=>(" "+qkey(g.text)+" ").includes(" "+qkey(q.text)+" ")));
+ for(const q of grouped.length?[...extras,...grouped]:loose)add(questions,q.text,{id:q.source,label:q.page},"Q");
  for(const n of notes){
   if(!grouped.length)for(const item of arr(n.tasks)){
    const u=units.find(x=>tidy(x.text).includes(tidy(item)));
@@ -101,13 +109,14 @@ function caseIndex(d,sources=[],today=new Date().toISOString().slice(0,10)){
  else if(cutoff[1]<today)flags.push("The stated decision window has passed. Treat this as retrospective and verify the actual outcome.");
  else if(cutoff[0]<=today)flags.push("The decision may already have happened. Verify the event date.");
  if(bounds.length>1)flags.push("Multiple candidate dates. Using the earliest for screening.");
- const eligible=sources.map(s=>!s.date&&dateBounds(s.title)&&/\d{4}/.test(s.title)&&s.title.length>7?{...s,date:s.title,dateBasis:"source title"}:s).filter(s=>{
+ const eligible=sources.filter(s=>{
   const pub=dateBounds(s.date)||(/^\d{4}-\d\d-\d\dT/.test(s.date)?dateBounds(s.date.slice(0,10)):null);
   return s.analyzed&&s.excerpt&&pub&&cutoff&&pub[1]<=cutoff[0];
  });
  if(eligible.length<sources.length)flags.push("Excluded undated, ambiguous or later sources from the recommendation.");
  for(const u of [...units,...eligible.map(s=>({id:s.id,label:s.title,text:s.excerpt,published:s.date}))]){
-  for(const line of lines(u.text)){
+  for(const rawLine of lines(u.text)){
+   const line=rawLine.replace(/^(?:Q(?:uestion)?\s*)?\d{1,2}[.)]\s+(?=[A-Za-z])/i,"");
    const dates=unique(line.match(datePattern)||[]);if(/^\d{1,2}[.)]?$/.test(line)||/^(?:table|page)\s+\d+\b/i.test(line))continue;
    for(const m of line.matchAll(/(?<![\w.])([+-]?(?:\d[\d,]*(?:\.\d+)?|\.\d+))\s*(percentage points?|basis points?|percent(?:age)?|bps?|pp|crores?|lakhs?|billions?|millions?|thousands?|months?|days?|years?|litres?|units?|kg|tonnes?|%|₹|USD|INR)?(?![a-z])/gi)){
     if(m.index===0&&/^\d{1,2}[.)]\s/.test(line))continue;
@@ -207,8 +216,11 @@ function verifyDraft(raw,v,index){
    let result,detail="";
    if(/cumulative|total|combined|including prior|in aggregate|through|over the|across|year.to.date/i.test(k.text)||arr(c.prior).length){
     const prior=unique(arr(c.prior)).map(id=>values.get(id));
+    if(n<0)throw Error("Negative proposed amount");
     const known=index.facts.filter(f=>f.origin==="case"&&dimension(f.unit)===dimension(limit.unit)&&/\b(raised|increased|hiked|spent|used|already|incurred)\b/i.test(f.quote)&&f.id!==limit.id);
     if(!prior.length||known.some(f=>!prior.includes(f))||prior.some(f=>!f||f.origin!=="case"||f.id===limit.id||f.value<0||f.currency!==limit.currency||!known.includes(f)))return fail("Unverified cumulative limit. Establish prior actions, dates, amounts and the counting window.");
+    const actionKeys=prior.map(f=>[f.source,f.date,f.value,f.unit,qkey(f.quote)].join("|"));
+    if(new Set(actionKeys).size!==actionKeys.length||prior.some(f=>f.date==="unknown"||/forecast|expected|projected|proposed/i.test(f.quote)))return fail("Unverified cumulative limit. Establish prior actions, dates, amounts and the counting window.");
     const sum=prior.reduce((s,f)=>s+convertValue(f.value,f.unit,limit.unit),0);
     result=cumulativeLimit(limit.value,sum,n);
     detail=" Prior "+prior.map(display).join(" + ")+"; cumulative "+rounded(sum+n)+" "+limit.unit+" [calculated].";
@@ -431,6 +443,7 @@ async function buildCaseDecision(d,env){
  if(d.brief.mode==="solve"){
   if(v.answers.every(x=>x.unresolved))try{await repairTasks(env,input,ledger,raw,v)}catch{ /* Defer to the signed retry. */ }
   v.calculations.push(...rateScenarios(ledger));
+  v.eligibleCount=index.eligible.length;
   if(!v.decision_question||/Analyse the submitted case or solution/i.test(v.decision_question)||v.decision_question===insufficient)v.decision_question=d.mechanism||"Decision memo";
   if(v.target_path.length<30||v.target_path===insufficient)v.target_path="";
  }
@@ -485,6 +498,11 @@ async function completePartial(env,d){
 function enrichDraft(v){
  const accepted=v.answers.filter(a=>!a.unresolved);
  if(!accepted.length)return;
+ for(const a of accepted){
+  if(!a.evidence.length&&/\b(has widened|has narrowed|has slowed|has accelerated|has weakened|has strengthened)\b/i.test(a.answer)&&!/^Hypothesis/i.test(a.answer)){
+   a.answer="Hypothesis to test: "+a.answer;
+  }
+ }
  const cite=key=>unique(accepted.slice(0,3).flatMap(a=>arr(a[key])));
  const checks=arr(v.constraint_checks);
  const incomplete=checks.some(c=>/Unverified|breach/.test(c));
@@ -505,14 +523,14 @@ function enrichDraft(v){
  if(accepted.length>1||v.executive_recommendation.observation.length<12)v.executive_recommendation={observation:lead,basis:"proposal",documents:cite("documents"),evidence:cite("evidence")};
  v.cited=unique([v.executive_recommendation,...accepted].flatMap(a=>arr(a.evidence))).length;
  v.constraint_checks=checks.map((line,i)=>{
-  if(!line.endsWith("Unverified. Specify the binding limit and proposed action."))return line;
+  if(!/ - Unverified(?:\. Specify the binding limit and proposed action\.|\. Check units, scope and direction of the rule\.| cumulative limit\. Establish prior actions, dates, amounts and the counting window\.)$/.test(line))return line;
   const k=v.requirements.constraints[i];
   const matches=v.facts.filter(f=>f.source===k.source&&!["year","unknown"].includes(f.unit)&&k.text.includes(f.quote.trim()));
   if(matches.length!==1)return line;
   const f=matches[0],label=f.value+" "+(f.unit==="month"?"months":f.unit)+" [case "+f.id+", "+f.page+"]";
   let msg="";
   if(/cumulative|combined|in aggregate/i.test(k.text)){
-   const option=v.facts.find(x=>x.origin==="case"&&x.unit===f.unit&&x.value>0&&x.value<=f.value&&v.requirements.questions.some(q=>q.source===x.source&&q.text.includes("?")&&(q.text.includes(x.quote.trim())||x.quote.includes(q.text))));
+   const option=v.facts.find(x=>x.origin==="case"&&x.unit===f.unit&&x.value>0&&x.value<=f.value&&/hike|change|increase|raise|spend|allocate|commit|increment|invest/i.test(x.quote)&&v.requirements.questions.some(q=>q.source===x.source&&q.text.includes("?")&&(q.text.includes(x.quote.trim())||x.quote.includes(q.text))));
    msg="Add prior changes in the counting window to the proposed change. Verify the start date and prior amount.";
    if(option)msg+=" A "+option.value+" "+option.unit+" change [case option "+option.id+"] fits only if prior changes total at most "+rounded(f.value-option.value)+" "+f.unit+" [calculated]. A forecast is not a prior action.";
   }else if(/months? of imports/i.test(k.text)){
