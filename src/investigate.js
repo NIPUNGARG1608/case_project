@@ -311,6 +311,10 @@ async function investigate(request,env,u,user){
  }
  if(body.action==="decision"){
   const previous=d.decision;
+  if(previous?.basedOn===d.coverage.sources&&d.brief.mode==="solve"&&previous.answers.some(a=>a.unresolved)){
+    try{await completePartial(env,d)}catch{d.errors.push("Solution synthesis: Kept the existing answers.")}
+    return json(await seal(d,env,user));
+  }
   await buildCaseDecision(d,env);
   const quality=v=>[arr(v?.answers).filter(a=>!a.unresolved&&!a.answer.startsWith("Unresolved.")).length,!!v?.cited,arr(v?.calculations).length>0];
   if(previous){

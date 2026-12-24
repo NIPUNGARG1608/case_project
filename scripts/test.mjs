@@ -272,3 +272,13 @@ console.log("Decision Lab verified");
  assert.match(output,/6.5%/);assert.match(output,/100 to 200 bp/);assert.match(output,/50 to 150 bp/);
  console.log("PASS: rate spread endpoints, asymmetric moves and domestic hike.");
 }
+{
+ const d={brief:{mode:"solve",problem:"Which supplier? How should we test it?"},document:{units:[]},sources:[],errors:[]};
+ const idx=audit.caseIndex(d);
+ d.decision={executive_recommendation:{observation:"Choose the local vendor."},requirements:{questions:idx.questions,constraints:[]},facts:[],answers:[{question:idx.questions[0].text,answer:"Choose the local vendor.",reasoning:"Faster delivery",evidence:[]},{question:idx.questions[1].text,unresolved:true,answer:"Unresolved."}],flags:[],calculations:[],constraint_checks:[],implementation:[]};
+ audit.groq=async(e,system,input)=>{assert.deepEqual([...input.questions.map(q=>q.id)],["Q2"]);return {Q2:{answer:"Trial deliveries across comparable routes.",reasoning:"Compare late deliveries against the incumbent.",limitation:"Seasonal volume may alter performance.",evidence:[]}}};
+ await audit.completePartial({},d);
+ assert.equal(d.decision.answers[0].answer,"Choose the local vendor.");
+ assert.match(d.decision.answers[1].answer,/Trial deliveries/);
+ console.log("PASS: isolated retry preserves accepted answers.");
+}
