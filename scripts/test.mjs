@@ -282,3 +282,10 @@ console.log("Decision Lab verified");
  assert.match(d.decision.answers[1].answer,/Trial deliveries/);
  console.log("PASS: isolated retry preserves accepted answers.");
 }
+{
+ const model=audit.caseIndex({brief:{problem:"Should we raise by 25 bp?"}});
+ assert.equal(audit.resolveQuestionNumbers("Raise by 25 basis points.",model.questions[0],model),"Raise by {F1}.");
+ assert.equal(audit.resolveQuestionNumbers("Raise by 35 bp.",model.questions[0],model),"Raise by 35 bp.");
+ assert.equal(audit.resolveQuestionNumbers("Raise by 25%.",model.questions[0],model),"Raise by 25%.");
+ console.log("PASS: exact question-bound measurements only.");
+}
