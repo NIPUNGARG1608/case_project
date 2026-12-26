@@ -344,3 +344,11 @@ if(plan.risks.length!==3||!v.constraint_checks.join(" ").includes("300 billion")
  assert.match(v.constraint_checks[0],/reveal customer names.*Unverified.*document compliance/);
  console.log("PASS: nonnumeric confidentiality rules retain page attribution and require review.");
 }
+
+{
+ const notes=uiContext.validationNotes([{limitation:"Check adoption."},{limitation:"Check adoption!"},{limitation:"Measure contribution margin."}]);
+ assert.equal(notes.length,2);
+ assert.equal(notes[0].questions.join(","),"1,2");
+ assert.match(uiContext.validationView([{limitation:"Check adoption."},{limitation:"Check adoption!"}]),/Questions 1, 2/);
+ console.log("PASS: repeated verification needs grouped without discarding distinct checks.");
+}

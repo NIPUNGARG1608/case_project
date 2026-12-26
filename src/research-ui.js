@@ -72,6 +72,22 @@ function section(title,body,desc=""){return '<section class="studio-section"><h2
 function observations(xs){return list(xs).length?list(xs).map(x=>'<div class="studio-observation">'+(x.basis?'<small class="studio-basis">'+esc(x.basis)+'</small>':"")+'<p>'+esc(x.observation)+'</p>'+cite(x)+'</div>').join(""):empty("Not established by the available evidence.")}
 function textList(xs){return list(xs).length?'<ul class="studio-list">'+xs.map(x=>'<li>'+esc(x)+'</li>').join("")+'</ul>':empty("Nothing established yet.")}
 function briefOutline(d){return d.audit?.questions?.length?section("Questions found in your brief",textList(d.audit.questions.map(q=>q.text)))+(d.audit.constraints?.length?section("Limits to check",textList(d.audit.constraints.map(k=>k.text))):""):""}
+function validationNotes(answers){
+ const groups=new Map();
+ list(answers).forEach((a,i)=>{
+  const note=String(a?.limitation||"").trim();
+  if(!note)return;
+  const key=note.toLowerCase().replace(/[\s.!?]+/g," ").trim();
+  if(!groups.has(key))groups.set(key,{note,questions:[]});
+  groups.get(key).questions.push(i+1);
+ });
+ return [...groups.values()];
+}
+function validationView(answers){
+ const notes=validationNotes(answers);
+ if(!notes.length)return "";
+ return section("What to validate next",'<details class="studio-validation"><summary>'+notes.length+' '+(notes.length===1?"check":"checks")+' across the brief</summary><ul class="studio-list">'+notes.map(x=>'<li><b>Question'+(x.questions.length===1?" ":"s ")+x.questions.join(", ")+'</b><p>'+esc(x.note)+'</p></li>').join("")+'</ul></details>',"These are unresolved assumptions or evidence needs to address before relying on the recommendation.");
+}
 function decisionView(d){const v=d.decision,r=d.report;if(!v&&!d.coverage.sources&&d.rounds)return section("Recommendation withheld","<p>No external excerpts analysed. "+(d.pendingIds?.length?"Resume analysis to retry the pending batch.":"No usable evidence yet. Check the research trail.")+"</p>")+briefOutline(d);
 if(!v){
  const a=d.audit;
@@ -82,19 +98,20 @@ if(!v){
 }
 const answered=list(v.answers).filter(a=>!a.unresolved&&!a.answer.startsWith("Unresolved."));
 const missing=list(v.answers).filter(a=>!answered.includes(a));
-const caution=list(v.flags).filter(x=>!/^Missing, duplicate|^K\d+ /.test(x));
-if(!v.basedOn)caution.unshift("Case-only draft. No external excerpts were analysed. Claims have not been independently verified.");
+const caution=[...new Set(list(v.flags).filter(x=>!/^Missing, duplicate|^K\d+ /.test(x)))];
+if(!v.basedOn)caution.unshift("No external excerpts were analysed.");
 else if(!v.cited&&v.decisionDate)caution.unshift("Decision cutoff "+v.decisionDate);
 return '<p class="studio-muted">'+esc(evidenceSummary(v))+'</p>'+(missing.length?'<div class="studio-warning"><strong>Partial draft &#183; '+answered.length+' of '+v.answers.length+' answered</strong>'+textList(missing.map(a=>a.question))+'</div>':"")+
-(!v.cited?'<p class="studio-warning">Case-only proposal. No independent evidence cited.</p>':"")+
+(!v.cited?'<div class="studio-evidence-status"><strong>Case-based recommendation</strong><p>Independent evidence has not been cited for this draft. Use the case facts and calculations for discussion, then verify assumptions in the evidence tab.</p></div>':"")+
 (caution.length?'<details class="studio-item"><summary>Review before using &#183; '+caution.length+'</summary>'+textList(caution)+'</details>':"")+'<div class="studio-decision"><span class="studio-eyebrow">'+esc(v.executive_recommendation.basis)+'</span><h2>'+esc(d.brief.mode==="review"?"Assessment":"Recommended direction")+'</h2><p>'+esc(v.executive_recommendation.observation)+'</p>'+cite(v.executive_recommendation)+'</div>'+
 (d.brief.mode==="solve"&&!missing.length&&(!v.implementation?.length||v.planSource)?'<button type="button" class="studio-secondary" id="executionPlan" '+(researchState.pending?"disabled":"")+'>'+(v.planSource?"Retry detailed plan":"Build execution plan and risk matrix")+'</button>':"")+
-(answered.length?section("Answers to the brief",answered.map(a=>'<article class="studio-item"><h3>'+esc(a.question)+'</h3><p>'+esc(a.answer)+'</p>'+p("Reasoning",a.reasoning)+p("What could change the answer",a.limitation)+cite(a)+'</article>').join("")):"")+
+(answered.length?section("Answers to the brief",answered.map(a=>'<article class="studio-item"><h3><span class="answer-index">Q'+(list(v.answers).indexOf(a)+1)+'</span> '+esc(a.question)+'</h3><p>'+esc(a.answer)+'</p>'+p("Reasoning",a.reasoning)+(list(a.evidence).length||list(a.documents).length?cite(a):"")+'</article>').join("")):"")+
+validationView(v.answers)+
 (list(v.facts).length?section("Inputs and dates",'<details><summary>Inspect original measurements</summary>'+textList(v.facts.map(f=>f.id+" | "+f.value+" "+f.unit+" | "+f.origin+" "+f.source+" "+f.page+" | "+f.date+" | "+f.quote))+'</details>'):"")+
 (list(v.calculations).length?section("Calculations",textList(v.calculations)):"")+
 (list(v.constraint_checks).length?section("Constraint checks",textList(v.constraint_checks)):"")+
 (v.target_path?.trim().length>4?section("Path to target",'<p>'+esc(v.target_path)+'</p>'):"")+
-(d.brief.mode==="review"?section("Claim-by-claim critique",list(v.critique).length?v.critique.map(c=>'<article class="studio-item"><span class="studio-tag">'+esc(c.verdict)+'</span><h3>'+esc(c.claim)+'</h3>'+p("Gap",c.gap)+p("Improve",c.improvement)+p("Source excerpt supporting this precedent",c.source_quote)+cite(c)+'</article>').join(""):empty("No individual claims could be assessed. Attach a solution with stated assumptions.")):"")+
+(d.brief.mode==="review"?section("Claim-by-claim critique",list(v.critique).length?v.critique.map(c=>'<article class="studio-item"><span class="studio-tag">'+esc(c.verdict)+'</span><h3>'+esc(c.claim)+'</h3>'+p("Gap",c.gap)+p("Improve",c.improvement)+p("Supporting excerpt",c.source_quote)+cite(c)+'</article>').join(""):empty("No individual claims could be assessed. Attach a solution with stated assumptions.")):"")+
 (list(v.root_causes).length?section("Root causes",observations(v.root_causes)):"")+
 (list(v.alternatives).length?section("Strategic alternatives",list(v.alternatives).map(a=>'<article class="studio-item"><h3>'+esc(a.name)+'</h3>'+p("Logic",a.logic)+p("Benefits",a.benefits)+p("Trade-offs",a.tradeoffs)+p("Works if",a.conditions)+cite(a)+'</article>').join("")||empty("No alternatives generated.")):"")+
 (list(v.implementation).length?section(v.planSource?"Decision review checklist":"Implementation roadmap",list(v.implementation).map((a,i)=>'<article class="studio-step"><span class="step-dot">'+(i+1)+'</span><div><span class="studio-basis">'+esc(a.phase)+'</span><h3>'+esc(a.action)+'</h3>'+p("Owner",a.owner)+p("KPI",a.metric)+p("Proposed target",a.target)+cite(a)+'</div></article>').join("")||empty("No roadmap yet."),v.planSource||"Targets are proposed unless supported by a cited source."):"")+
@@ -205,7 +222,8 @@ function memoText(d){
   if(!v.cited)out.push("Case-only proposal. No external evidence cited.");
   if(v.basedOn<d.coverage.sources)out.push("This draft predates the most recent research.");
   out.push(v.executive_recommendation.observation);citeRow(v.executive_recommendation);
-  records("Answers to the brief",list(v.answers).filter(a=>!a.unresolved),["question","answer","reasoning","limitation"]);
+  records("Answers to the brief",list(v.answers).filter(a=>!a.unresolved),["question","answer","reasoning"]);
+  sectionList("What to validate next",validationNotes(v.answers).map(x=>"Question"+(x.questions.length===1?" ":"s ")+x.questions.join(", ")+": "+x.note));
   sectionList("Open questions",list(v.answers).filter(a=>a.unresolved).map(a=>a.question));
   sectionList("Calculations",v.calculations);sectionList("Constraint checks",v.constraint_checks);
   put("Path to target",v.target_path);
