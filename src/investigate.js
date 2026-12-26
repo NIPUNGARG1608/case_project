@@ -116,9 +116,9 @@ async function exaEvidence(env,q){
 function fromIndex(index){const out=[];if(index&&typeof index==="object")for(const [word,positions] of Object.entries(index)){for(const p of arr(positions))if(Number.isInteger(p)&&p>=0&&p<400)out[p]=word}return out.join(" ")}
 async function scholarlyEvidence(env,q){
  if(!await reserve(env,"openalex"))throw Error("OpenAlex safety quota reached.");
- const u=new URL("https://api.openalex.org/works");u.searchParams.set("search",q);u.searchParams.set("per_page","10");u.searchParams.set("select","id,display_name,publication_year,doi,primary_location,abstract_inverted_index");if(env.OPENALEX_API_KEY)u.searchParams.set("api_key",env.OPENALEX_API_KEY);
+ const u=new URL("https://api.openalex.org/works");u.searchParams.set("search",q);u.searchParams.set("per_page","10");u.searchParams.set("select","id,display_name,publication_year,publication_date,doi,primary_location,abstract_inverted_index");if(env.OPENALEX_API_KEY)u.searchParams.set("api_key",env.OPENALEX_API_KEY);
  const d=await retrieve(u);
- return arr(d.results).map(x=>candidate({title:x.display_name,url:x.primary_location?.landing_page_url||x.doi||x.id,date:x.publication_year,excerpt:fromIndex(x.abstract_inverted_index)},"OpenAlex",q,"scholarly abstract")).filter(Boolean);
+ return arr(d.results).map(x=>candidate({title:x.display_name,url:x.primary_location?.landing_page_url||x.doi||x.id,date:x.publication_date||x.publication_year,excerpt:fromIndex(x.abstract_inverted_index)},"OpenAlex",q,"scholarly abstract")).filter(Boolean);
 }
 async function alternativeEvidence(env,provider,q){
  if(!await reserve(env,provider))throw Error(provider+" safety quota reached.");
@@ -208,9 +208,12 @@ function selectBatch(d){
  const cutoff=d.brief.mode==="solve"?caseIndex(d).decisionDate:"";
  const rank=c=>{const title=qkey(c.title),excerpt=qkey(c.excerpt);return terms.reduce((score,t)=>score+(title.includes(t)?5:0)+(excerpt.includes(t)?2:0),0)+(c.kind==="scholarly abstract"?-3:1)+(cutoff&&dateBounds(c.date)?.[1]<=cutoff?6:0)};
  const scores=new Map(available.map(c=>[c,rank(c)]));const byScore=(a,b)=>scores.get(b)-scores.get(a);const latest=available.filter(x=>x.discoveredRound===d.rounds).sort(byScore),old=available.filter(x=>x.discoveredRound!==d.rounds).sort(byScore),ordered=[];
- const take=(x)=>{if(x&&!ordered.includes(x)&&ordered.length<BATCH_SIZE)ordered.push(x)};
+ const webCount=available.filter(x=>x.kind!=="scholarly abstract").length;
+ const scholarlyCap=Math.max(3,BATCH_SIZE-webCount);
+ const take=(x)=>{if(x&&!ordered.includes(x)&&ordered.length<BATCH_SIZE&&(x.kind!=="scholarly abstract"||ordered.filter(y=>y.kind==="scholarly abstract").length<scholarlyCap))ordered.push(x)};
  // Give response/outcome searches first access to the evidence batch, before broad incident coverage.
  for(const q of arr(d.priorityQueries).slice(0,2)){const hits=available.filter(x=>x.query===q).sort(byScore);take(hits[0]);take(hits[1]);}
+ for(const provider of unique(available.map(x=>x.provider)))take(available.filter(x=>x.provider===provider).sort(byScore)[0]);
  for(let i=0;i<Math.max(latest.length,old.length)&&ordered.length<BATCH_SIZE;i++){take(latest[i]);take(old[i])}
  const batch=ordered.map(x=>({...x,id:"S"+(d.sources.length+ordered.indexOf(x)+1),analyzed:false}));d.sources.push(...batch);d.pendingIds=batch.map(x=>x.id);return batch;
 }
@@ -221,14 +224,18 @@ async function runDiscovery(d,env){
  else proposed=arr(d.report?.next_queries);
  const initial=unique([...proposed,...fallbackQueries(d)].map(q=>txt(q,180))).filter(q=>q&&!seen.has(qkey(q))&&seen.add(qkey(q))).slice(0,d.rounds===1?4:3);d.priorityQueries=unique([...(d.rounds===1?[]:arr(d.priorityQueries)),...initial.slice(0,2)]).slice(-4);
  const jobs=[];const web=["exa","tavily","serper","brave"].filter(k=>providers[k].ready(env));
- const record=async(provider,q,fn)=>{try{const result=await fn();d.activity.push({round:d.rounds,provider,query:q,count:result.length,status:"ok"});return result}catch(e){d.activity.push({round:d.rounds,provider,query:q,count:0,status:"unavailable"});return []}};
- for(const q of initial){const provider=web.includes("exa")?"exa":web[0];if(provider)jobs.push(()=>record(provider,q,()=>provider==="exa"?exaEvidence(env,q):alternativeEvidence(env,provider,q)))}
- for(const provider of web.filter(k=>k!=="exa"&&k!==(!web.includes("exa")?web[0]:""))){const q=initial[provider==="serper"?Math.min(1,initial.length-1):0];if(q)jobs.push(()=>record(provider,q,()=>alternativeEvidence(env,provider,q)))}
+ const record=async(provider,q,fn)=>{try{const result=await fn();d.activity.push({round:d.rounds,provider,query:q,count:result.length,status:"ok"});return result}catch(e){const msg=String(e.message||""),code=msg.match(/HTTP\s*(\d{3})/i)?.[1];d.activity.push({round:d.rounds,provider,query:q,count:0,status:"unavailable",reason:code?"HTTP "+code:/quota/i.test(msg)?"Request budget reached":/timeout|abort/i.test(msg)?"Timed out":"Request failed"});return []}};
+ const groups=[],alternatives=web.filter(k=>k!=="exa"),scheduled=new Set();
+ const enqueue=(provider,q)=>{if(!provider||!q||scheduled.has(provider+"|"+q))return;scheduled.add(provider+"|"+q);jobs.push(()=>record(provider,q,()=>provider==="exa"?exaEvidence(env,q):alternativeEvidence(env,provider,q)))};
+ let exaHealthy=false;
+ if(web.includes("exa")&&initial.length){const q=initial[0];groups.push(await record("exa",q,()=>exaEvidence(env,q)));exaHealthy=d.activity.at(-1)?.status==="ok"&&groups[0].length>0;}
+ for(let i=exaHealthy?1:0;i<initial.length;i++)enqueue(exaHealthy?"exa":alternatives[i%alternatives.length],initial[i]);
+ for(const provider of alternatives)enqueue(provider,initial[provider==="serper"?Math.min(1,initial.length-1):0]);
  // Diverse scholarly evidence is not dependent on a web-search provider.
  const academic=d.rounds===1?(d.scholarQuery||txt(d.brief.problem,150)):txt(initial[0]||d.mechanism||d.brief.problem,150);
  if(academic&&!d.activity.some(x=>x.provider==="openalex"&&qkey(x.query)===qkey(academic)&&x.status==="ok"))jobs.push(()=>record("openalex",academic,()=>scholarlyEvidence(env,academic)));
  
- const groups=[];for(let i=0;i<jobs.length;i+=5)groups.push(...await Promise.all(jobs.slice(i,i+5).map(f=>f())));
+ for(let i=0;i<jobs.length;i+=5)groups.push(...await Promise.all(jobs.slice(i,i+5).map(f=>f())));
  if(d.rounds===1&&!groups.some(group=>group.some(x=>x.excerpt&&x.kind!=="scholarly abstract"))){
   const q=d.newsQuery||txt(d.brief.problem,120);
   groups.push(await record("gdelt",q,()=>alternativeEvidence(env,"gdelt",q)));
@@ -239,7 +246,7 @@ async function runDiscovery(d,env){
 }
 async function extractMissing(d,env,record){
  const missing=d.candidates.filter(x=>!x.excerpt&&!x.attempted).sort((a,b)=>Number(b.kind!=="scholarly abstract")-Number(a.kind!=="scholarly abstract")).slice(0,BATCH_SIZE);
- if(missing.length&&providers.exa.ready(env)){const extracted=await record("exa_contents","Read discovered documents",()=>fetchKnownPages(env,missing,d.brief.problem));if(d.activity.at(-1)?.status==="ok")missing.forEach(x=>x.attempted=true);addCandidates(d,[extracted]);
+ if(missing.length&&providers.exa.ready(env)&&!d.activity.some(a=>a.round===d.rounds&&a.provider==="exa"&&a.status==="unavailable")){const extracted=await record("exa_contents","Read discovered documents",()=>fetchKnownPages(env,missing,d.brief.problem));if(d.activity.at(-1)?.status==="ok")missing.forEach(x=>x.attempted=true);addCandidates(d,[extracted]);
   // For a historical question, look for known archived URLs when a discovered document has no accessible excerpt.
   if(/\b(?:19\d{2}|200\d|201\d|histor|before|archive)/i.test(d.brief.period+" "+d.brief.problem)){const dead=missing.filter(x=>!d.candidates.find(c=>ckey(c)===ckey(x))?.excerpt).slice(0,2);const copies=await record("archive","Check historical snapshots",async()=>{const out=await Promise.all(dead.map(x=>archiveFor(env,x,d.brief.period)));return out.filter(Boolean)});addCandidates(d,[copies]);}
  }
@@ -334,7 +341,7 @@ async function investigate(request,env,u,user){
  // Resume any throttled batch before making new search calls.
  if(!d.pendingIds.length&&!d.sources.some(s=>!s.analyzed)){
   const known=new Set(d.sources.map(ckey));
-  if(providers.exa.ready(env)&&d.candidates.some(x=>!x.excerpt&&!x.attempted)&&!d.candidates.some(x=>x.excerpt&&!known.has(ckey(x)))){
+  if(providers.exa.ready(env)&&!d.activity.some(a=>a.round===d.rounds&&["exa","exa_contents"].includes(a.provider)&&a.status==="unavailable")&&d.candidates.some(x=>!x.excerpt&&!x.attempted)&&!d.candidates.some(x=>x.excerpt&&!known.has(ckey(x)))){
    await extractMissing(d,env,async(provider,query,fn)=>{
     try{const pages=await fn();d.activity.push({round:d.rounds,provider,query,status:"ok",count:pages.length});return pages}
     catch(e){d.activity.push({round:d.rounds,provider,query,status:"unavailable",count:0});d.errors.push("Extraction: "+txt(e.message));return []}
@@ -356,3 +363,4 @@ async function investigate(request,env,u,user){
  if(JSON.stringify(d).length>MAX_STATE-10000){d.coverage.canContinue=false;d.coverage.stopReason="Temporary session size limit reached. Export this investigation and start a new one.";}
  return json(await seal(d,env,user));
 }
+

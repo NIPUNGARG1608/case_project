@@ -45,7 +45,7 @@ function dateBounds(s){
   return [1,0].map(day=>new Date(Date.UTC(+month[2],n+(day?0:1),day)).toISOString().slice(0,10));
  }
  if(!/^(?:\d{4}-\d\d-\d\d|\d{1,2} [A-Za-z]+ \d{4}|[A-Za-z]+ \d{1,2},? \d{4})$/.test(v)||!Number.isFinite(Date.parse(v)))return null;
- const day=new Date(v).toISOString().slice(0,10);return [day,day];
+  const day=new Date(v).toISOString().slice(0,10);if(/^\d{4}-\d\d-\d\d$/.test(v)&&day!==v)return null;return [day,day];
 }
 // Compare whole source lines: stored quotes are clipped and may start with a bullet.
 function sameLine(f,text){
@@ -138,9 +138,11 @@ function caseIndex(d,sources=[],today=new Date().toISOString().slice(0,10)){
     if([...line.matchAll(/\b\d{4}-\d\d-\d\d\b/g)].some(x=>m.index>x.index&&m.index<x.index+10))continue;
     const value=Number(m[1].replaceAll(",",""));
     if(!Number.isFinite(value))continue;
-    const unit=unitKey(m[2]||(/^\s*[–—-]\s*\d+(?:\.\d+)?%/.test(line.slice(m.index+m[0].length))?"%":"")||(/^(19|20)\d\d$/.test(m[1])?"year":"unknown"));
-    const currency=/₹|\bINR\b|\bRs\./i.test(line)?"INR":/\$|\bUSD\b/.test(line)?"USD":"";
-    facts.push({id:"F"+(facts.length+1),value,unit,currency:dimension(unit)==="amount"?currency:"",date:dates.length===1?dates[0]:"unknown",page:u.label,source:u.id,origin:u.published?"cited source":"case",quote:line.slice(Math.max(0,m.index-65),m.index+70),line:tidy(line)});
+    const prefix=line.slice(0,m.index).match(/(?:\b(?:USD|INR|EUR|GBP|Rs\.?)|[$₹€£])\s*$/i)?.[0]?.trim()||"";
+    const currencyToken=prefix||(/^(?:USD|INR|₹)$/i.test(m[2]||"")?m[2]:"");
+    const unit=unitKey((/^(?:USD|INR|₹)$/i.test(m[2]||"")?"amount":m[2])|| (currencyToken?"amount":"") || (/^\s*[-–—]\s*\d+(?:\.\d+)?%/.test(line.slice(m.index+m[0].length))?"%":"")||(/^(19|20)\d\d$/.test(m[1])?"year":"unknown"));
+    const currency=/₹|\bINR\b|\bRs\./i.test(currencyToken||line)?"INR":/\$|\bUSD\b/i.test(currencyToken||line)?"USD":/€|\bEUR\b/i.test(currencyToken)?"EUR":/£|\bGBP\b/i.test(currencyToken)?"GBP":"";
+    facts.push({id:"F"+(facts.length+1),value,unit,currency:dimension(unit)==="amount"?currency:"",date:dates.length===1?dates[0]:"unknown",page:u.label,source:u.id,origin:u.published?"cited source":"case",quote:line.slice(Math.max(0,m.index-65),m.index+70),line:tidy(line),offset:m.index});
    }
   }
  }
@@ -366,6 +368,43 @@ function rateScenarios(index){
  "Raise the domestic rate by "+b+" bp [case option "+change.id+", "+change.page+"]: "+end.value+"% [calculated]. Gap if the foreign rate holds: "+gap(end,lo,hi)+" [calculated]. Equal hikes preserve the initial gap. These scenarios do not establish room under a cumulative limit."];
 }
 
+// Simple payback is a deterministic calculation, not an empirical prediction.
+// Only resolve clearly named investment and annual savings from the case itself.
+function fillPayback(v,index){
+ const money=index.facts.filter(f=>f.origin==="case"&&dimension(f.unit)==="amount"&&f.currency&&f.value>0&&Number.isInteger(f.offset));
+ const capital=[],annual=[],operational=[];
+ for(const f of money){
+  const neighbors=money.filter(g=>g!==f&&g.source===f.source&&g.line===f.line);
+  const next=neighbors.filter(g=>g.offset>f.offset).sort((a,b)=>a.offset-b.offset)[0];
+  const prior=neighbors.filter(g=>g.offset<f.offset).sort((a,b)=>b.offset-a.offset)[0];
+  const after=f.line.slice(f.offset,next?.offset??f.line.length).replace(/^[\d,.]+\s*(?:crores?|lakhs?|millions?|billions?|thousands?)?\s*/i,"");
+  const before=f.line.slice(prior?prior.offset+String(prior.value).length:0,f.offset);
+  const isCapital=/^(?:was\s+)?(?:invested|investment|capital cost|capital expenditure|initial cost)\b/i.test(after)||/\b(?:initial (?:investment|cost)|capital (?:cost|expenditure)|upfront investment|invested)\s*(?:of|was|is|:)?\s*(?:USD|INR|EUR|GBP|[$₹€£])?\s*$/i.test(before);
+  const annualSavings=/^(?:in\s+)?(?:annual (?:cost |energy |net )?savings|(?:cost |net )?savings per year)\b/i.test(after)||/\bannual (?:cost |energy |net )?savings\s*(?:of|was|is|:)?\s*(?:USD|INR|EUR|GBP|[$₹€£])?\s*$/i.test(before);
+  const opSavings=/^(?:per year|annually)\s+(?:from|in)\b[^.;]*\b(?:operational|low[- ]cost|no[- ]cost)\b/i.test(after)||/^(?:annual |yearly )operational (?:cost )?savings\b/i.test(after)||/\b(?:annual operational|operational annual) (?:cost )?savings\s*(?:of|was|is|:)?\s*(?:USD|INR|EUR|GBP|[$₹€£])?\s*$/i.test(before);
+  if(isCapital)capital.push(f);if(opSavings)operational.push(f);else if(annualSavings)annual.push(f);
+ }
+ const uniqueAmount=list=>{const keys=new Set(list.map(f=>[f.currency,f.value*(scaleTable[f.unit]||1)].join("|")));return keys.size===1?list[0]:null};
+ const investment=uniqueAmount(capital),total=uniqueAmount(annual),op=uniqueAmount(operational);
+ if(!investment||!total||investment.currency!==total.currency)return;
+ const describe=f=>f.currency+" "+(f.value*(scaleTable[f.unit]||1)).toLocaleString("en-US")+" [case "+f.id+", "+f.page+"]";
+ const compute=f=>{if(!f||f.currency!==investment.currency)return null;const years=operate("ratio",investment,f).value;return Number((years*12).toFixed(2));};
+ const totalMonths=compute(total),opMonths=compute(op);
+ for(const [i,q] of index.questions.entries()){
+  if(!/^(?:calculate|compute|determine|estimate)\b/i.test(q.text)||!/\b(?:simple )?payback (?:period|time)\b/i.test(q.text)||!/\bmonths?\b/i.test(q.text))continue;
+  if(/\b(?:discounted|discount rate|irr|npv|cash flow projection|sensitivity|forecast|risk|recommend|explain|evaluate|assess|uncertainty)\b/i.test(q.text))continue;
+  const needsOp=/\boperational\b/i.test(q.text);if(needsOp&&opMonths===null)continue;
+  const compare=q.text.match(/\b(?:report(?:'s|’s|ed)|stated)\s+(\d+(?:\.\d+)?)\s*[- ]months?\b/i);
+  if(/\bcompare\b/i.test(q.text)&&(!compare||!needsOp))continue;
+  const totalLine="Total simple payback: "+describe(investment)+" / "+describe(total)+" × 12 months per year = "+totalMonths+" months [calculated].";
+  const opLine=needsOp?" Operational-only payback: "+describe(investment)+" / "+describe(op)+" × 12 months per year = "+opMonths+" months [calculated].":"";
+  const comparison=compare?" Reported payback: "+compare[1]+" months [case question "+q.id+", "+q.page+"]. Difference: "+Number(Math.abs(opMonths-Number(compare[1])).toFixed(2))+" months [calculated]; "+(Math.round(opMonths)===Number(compare[1])?"consistent after rounding.":"check the cost and savings definition."):"";
+  v.answers[i]={question:q.text,answer:totalLine+opLine+comparison,reasoning:"Simple payback divides the initial investment by recurring annual savings and converts years into months.",limitation:"Assumes steady annual savings; excludes financing costs, taxes, changing cash flows and discounting. Not a forecast for a different site.",documents:unique([investment.source,total.source,needsOp?op.source:"",q.source].filter(x=>x!=="brief")),evidence:[],unresolved:false};
+  v.calculations.push(totalLine,...(opLine?[opLine.trim()]:[]));
+  v.flags=v.flags.filter(x=>!x.startsWith("Missing, duplicate or incomplete answer for "+q.id+" "));
+ }
+}
+
 function resolveQuestionNumbers(text,question,index){
  const measure=/(?:\u20b9\s*|\bINR\s*|\bRs\.?\s*)?([+-]?\d[\d,]*(?:\.\d+)?)\s*(basis points?|bps?\b|percent\b|%|crores?\b|lakhs?\b|months?\b|years?\b|days?\b)/gi;
  const rules=[question,...index.constraints];
@@ -459,6 +498,7 @@ async function buildCaseDecision(d,env){
  }
  verifyDraft(raw,v,ledger);
  if(d.brief.mode==="solve"){
+  fillPayback(v,ledger);
   if(v.answers.every(x=>x.unresolved))try{await repairTasks(env,input,ledger,raw,v)}catch{ /* Defer to the signed retry. */ }
   v.calculations.push(...rateScenarios(ledger));
   v.eligibleCount=index.eligible.length;
@@ -591,3 +631,4 @@ async function advanceDeckReview(d,env){
   v.reviewed=unique([...v.reviewed,...ids]);v.done++;d.retryAfter=0;
  }catch(e){v.issue="The next review batch could not be completed. Existing findings are saved. Resume review to retry.";d.retryAfter=e.rate?60:0;}
 }
+

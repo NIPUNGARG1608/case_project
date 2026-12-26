@@ -42,7 +42,7 @@ let aiCalls=0,exaCalls=0,extractCalls=0,searches=[],syntheses=0,throttle=false,f
 const mkcase=(name,source)=>({name,actor:"Test Cooperative",case_kind:"documented decision",fit:"direct",match_reason:"Shared cold storage capacity addresses fragmented ownership and costs.",source_quote:"Test Cooperative pooled its cold storage facilities",problem:"Storage",approach:"Pooling",weakness:"Unknown",impact:"Not reported",transfer_conditions:"Verify costs",framework:{name:"Economies of scale",classification:"inferred",application:"Pooling",evidence:[source]},evidence:[source]});
 globalThis.fetch=async(url,opts)=>{const uri=new URL(url),host=uri.hostname,body=opts?.body?JSON.parse(opts.body):null;
  if(host==="api.groq.com"){aiCalls++;const plan=body.response_format.json_schema.name==="research_plan";if(!plan&&throttle){throttle=false;return new Response("{}",{status:429})}const input=JSON.parse(body.messages[1].content);if(!plan)syntheses++;
-  const content=body.response_format.json_schema.name==="focused_precedents"?{cases:[mkcase("Focused recovered case",input.new_excerpts[0].id)]}:plan?{mechanism:"Shared infrastructure",scope_terms:["cold storage","cooperative","pooling"],response_query:"cold storage cooperative pooling actual responses",outcome_query:"cold storage pooling measured savings operational outcomes",queries:["cooperative warehousing documented outcomes","cold storage failure evidence","shared infrastructure legal cases","historic cold chain cooperatives"],scholar_query:"cold chain pooling empirical study",news_query:"cold chain cooperative"}:{assessment:{observation:"Shared trials may be useful.",evidence:[input.new_excerpts[0].id,"S999"]},cases:[...input.new_excerpts.slice(0,6).map((x,j)=>mkcase("Test round "+String.fromCharCode(64+syntheses)+" case "+String.fromCharCode(65+j),x.id)),mkcase("Fabricated case","S999"),{...mkcase("Generic scenario-planning methodology",input.new_excerpts[0].id),case_kind:"hypothetical or methodology"},{...mkcase("Unrelated generic communication",input.new_excerpts[0].id),fit:"not comparable"},{...mkcase("Invented source quote",input.new_excerpts[0].id),source_quote:"This exact phrase was fabricated by the model"},{...mkcase("Invented named actor",input.new_excerpts[0].id),actor:"Imaginary Grocery Chain"}],common_weaknesses:[{observation:"One source alone is not a common pattern",evidence:[input.new_excerpts[0].id]}],common_solutions:[],common_impacts:[],frameworks:[],support:[],counterarguments:[],legal_flags:[],recommendations:[],unknowns:["Actual costs"],next_queries:["new named lead cooperative outcomes round "+syntheses,"comparison documented failure round "+syntheses,"pilot economics round "+syntheses]};
+  const content=body.response_format.json_schema.name==="focused_precedents"?{cases:[mkcase("Focused recovered case",input.new_excerpts[0].id)]}:plan?{mechanism:"Shared infrastructure",scope_terms:["cold storage","cooperative","pooling"],response_query:"cold storage cooperative pooling actual responses",outcome_query:"cold storage pooling measured savings operational outcomes",queries:["cooperative warehousing documented outcomes","cold storage failure evidence","shared infrastructure legal cases","historic cold chain cooperatives"],scholar_query:"cold chain pooling empirical study",news_query:"cold chain cooperative"}:{assessment:{observation:"Shared trials may be useful.",evidence:[input.new_excerpts[0].id,"S999"]},cases:[...input.new_excerpts.filter(x=>x.excerpt.includes("Test Cooperative pooled its cold storage facilities")).slice(0,6).map((x,j)=>mkcase("Test round "+String.fromCharCode(64+syntheses)+" case "+String.fromCharCode(65+j),x.id)),mkcase("Fabricated case","S999"),{...mkcase("Generic scenario-planning methodology",input.new_excerpts[0].id),case_kind:"hypothetical or methodology"},{...mkcase("Unrelated generic communication",input.new_excerpts[0].id),fit:"not comparable"},{...mkcase("Invented source quote",input.new_excerpts[0].id),source_quote:"This exact phrase was fabricated by the model"},{...mkcase("Invented named actor",input.new_excerpts[0].id),actor:"Imaginary Grocery Chain"}],common_weaknesses:[{observation:"One source alone is not a common pattern",evidence:[input.new_excerpts[0].id]}],common_solutions:[],common_impacts:[],frameworks:[],support:[],counterarguments:[],legal_flags:[],recommendations:[],unknowns:["Actual costs"],next_queries:["new named lead cooperative outcomes round "+syntheses,"comparison documented failure round "+syntheses,"pilot economics round "+syntheses]};
   if(forceFocused&&body.response_format.json_schema.name==="praxis_report")content.cases=[mkcase("Unverified","S999")];return new Response(JSON.stringify({choices:[{finish_reason:"stop",message:{content:JSON.stringify(content)}}]}));}
  if(host==="api.exa.ai"&&uri.pathname==="/contents"){extractCalls++;return new Response(JSON.stringify({results:body.urls.map(u=>({title:"Fetched page",url:u,highlights:["Extracted content from a known discovery URL."]}))}))}
  if(host==="api.exa.ai"){exaCalls++;searches.push(body.query);assert.equal(body.numResults,10);return new Response(JSON.stringify({results:[...Array.from({length:5},(_,j)=>({title:"Verified test excerpt "+j,url:"https://example.org/"+exaCalls+"/"+j,highlights:["Test Cooperative pooled its cold storage facilities to reduce overhead. Synthetic test fixture."]})),{title:"Duplicate",url:"https://example.org/common?utm_source=x",highlights:["Test Cooperative pooled its cold storage facilities. Duplicate fixture."]}]}))}
@@ -58,6 +58,24 @@ try{
  throttle=true;r=await post({previous:result});assert.equal(r.status,200);const partial=await r.json();assert.equal(partial.coverage.rounds,2);assert.equal(partial.coverage.sources,result.coverage.sources);assert.ok(partial.pendingIds.length>0);assert.ok(partial.errors.some(e=>e.includes("rate limit")));assert.ok(searches.some(q=>q.includes("new named lead")));const callsBefore=exaCalls,extractBefore=extractCalls;
  r=await post({previous:partial});assert.equal(r.status,200);const deeper=await r.json();assert.equal(exaCalls,callsBefore);assert.equal(extractCalls,extractBefore);assert.equal(deeper.coverage.rounds,2);assert.equal(deeper.coverage.sources,22);assert.ok(deeper.report.cases.length>result.report.cases.length);assert.equal(deeper.pendingIds.length,0);assert.ok(deeper.sources.every(s=>s.analyzed));assert.ok(new Set(deeper.candidates.map(s=>s.url)).size===deeper.candidates.length);forceFocused=true;r=await post(investigation);const focused=await r.json();assert.equal(focused.report.cases[0].name,"Focused recovered case");assert.equal(focused.caseScreening.accepted,1);assert.equal(focused.coverage.sources,11);
 
+ // Failed first-provider search is rerouted instead of wasting the remaining calls.
+ {
+  const healthy=globalThis.fetch, before=exaCalls, reads=extractCalls;
+  let failed=0, alternativeQueries=[];
+  globalThis.fetch=async(url,opts)=>{
+   const u=new URL(url);
+   if(u.hostname==="api.exa.ai"){failed++;return new Response("{}",{status:429})}
+   if(["api.tavily.com","google.serper.dev"].includes(u.hostname))alternativeQueries.push(JSON.parse(opts.body).query||JSON.parse(opts.body).q);
+   return healthy(url,opts);
+  };
+  const resp=await post({...investigation,problem:"Evaluate distributed cold storage decision"});
+  const routed=await resp.json();assert.equal(resp.status,200);
+  assert.equal(failed,1);assert.equal(exaCalls,before);assert.equal(extractCalls,reads);
+  assert.ok(new Set(alternativeQueries).size>=4);
+  assert.ok(routed.activity.some(a=>a.provider==="exa"&&a.reason==="HTTP 429"));
+  globalThis.fetch=healthy;
+  console.log("PASS: failed Exa probe reroutes all remaining angles without extraction retry.");
+ }
  // Metadata is never analysis, even when search returns many distinct hits.
  const normalFetch=globalThis.fetch;
  let generationCalls=0;
@@ -186,6 +204,20 @@ assert.equal(audit.operate("weight",rate(35),rate(8.94)).value,3.129);
 assert.equal(audit.cumulativeLimit(50,25,25),"within limit");
 assert.equal(audit.cumulativeLimit(50,25,50),"breach");
 assert.equal(audit.cumulativeLimit(50,null,25),"unverified");
+{
+ const idx=audit.caseIndex({brief:{problem:"USD 120,000 invested, USD 240,000 annual cost savings and USD 90,000 per year from operational changes.\nGuiding Questions\n1. Calculate the simple payback period in months using total annual savings and operational savings. Compare with the report's 16-month payback."}});
+ const v={answers:[{unresolved:true}],calculations:[],flags:["Missing, duplicate or incomplete answer for Q1 - calculation"]};
+ audit.fillPayback(v,idx);
+ assert.equal(v.answers[0].unresolved,false);
+ assert.match(v.answers[0].answer,/6 months \[calculated\]/);
+ assert.match(v.answers[0].answer,/16 months \[calculated\]/);
+ assert.equal(v.flags.length,0);
+ const ambiguous=audit.caseIndex({brief:{problem:"USD 120,000 invested, USD 240,000 annual cost savings and USD 90,000 per year from operational changes. USD 150,000 invested.\nGuiding Questions\n1. Calculate the simple payback period in months."}});
+ const a={answers:[{unresolved:true}],calculations:[],flags:[]};
+ audit.fillPayback(a,ambiguous);assert.equal(a.answers[0].unresolved,true);
+ assert.equal(audit.dateBounds("2026-02-30"),null);
+ console.log("PASS: deterministic payback, operational-only savings, ambiguity and invalid dates.");
+}
 const ledger=audit.caseIndex({brief:{problem:"Decision date: 2026-12-04"},document:{units:[{id:"D1",label:"Page 4",text:"Raised by 25 bp in October 2026.\nCumulative cap 50 bp.\nHow should we respond?\nCompare options."}]}},[{id:"S1",date:"2026-12-09",analyzed:true,excerpt:"Later evidence"}],"2026-12-22");
 assert.equal(ledger.eligible.length,0);
 assert.match(ledger.flags.join(" "),/passed/);
@@ -371,3 +403,4 @@ if(plan.risks.length!==3||!v.constraint_checks.join(" ").includes("300 billion")
  assert.match(uiContext.deckReviewView(done),/Review complete/);assert.match(uiContext.deckReviewView(done),/demo.pptx \/ Slide 1/);assert.match(uiContext.memoText(done),/Submission review/);
  console.log("PASS: direct deck review needs no web search, rejects fabricated quotes, resumes and exports verified slide references.");
 }
+
