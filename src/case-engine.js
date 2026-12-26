@@ -77,7 +77,7 @@ function caseIndex(d,sources=[],today=new Date().toISOString().slice(0,10)){
  let inTasks=false,taskFile;
  for(const u of units){
   const plain=tidy(u.text);
-  for(const match of plain.matchAll(/\b(?:decision date|meeting on|decision on|decide by|decision due|vote on)\s*(?:is|:)?\s*([^.;]{4,40})/gi)){
+  for(const match of plain.matchAll(/\b(?:decision date|meeting on|decision on|decide by|(?:deciding|decide|decision|voting|vote|meeting) in(?=\s+[A-Za-z]{3,9}\s+20\d\d\b)|decision due|vote on)\s*(?:is|:)?\s*([^.;]{4,40})/gi)){
     const v=match[1].match(datePattern)?.[0];if(v)exactDates.push(v);
   }
   for(const m of plain.matchAll(/\b([A-Za-z]{3,9}\s+20\d\d)\s+(?:policy |board |committee )?(?:meeting|vote|decision|hearing|deadline)\b/gi))if(dateBounds(m[1]))meetingDates.push(m[1]);

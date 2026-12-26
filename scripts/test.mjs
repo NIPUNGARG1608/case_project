@@ -323,6 +323,10 @@ if(plan.risks.length!==3||!v.constraint_checks.join(" ").includes("300 billion")
  assert.equal(idx.questions.length,2);
  assert.equal(idx.constraints.length,1);
  assert.equal(idx.constraints[0].page,"Page 1");
+ const pasted=audit.caseIndex({brief:{mode:"solve",problem:"The board is deciding in January 2027 whether to pilot a shared load exchange.\n"+units.map(x=>x.text).join("\n")}});
+ assert.equal(pasted.decisionDate,"2027-01-01");
+ assert.equal(pasted.constraints.length,1);
+ assert.equal(pasted.questions.length,2);
  const v={executive_recommendation:{observation:"Use anonymous offers."},answers:[]};
  audit.verifyDraft({checks:[{constraint:"K1",proposed:"A1",limit:"A1"}]},v,idx);
  assert.match(v.constraint_checks[0],/reveal customer names.*Unverified.*document compliance/);
