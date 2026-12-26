@@ -48,6 +48,7 @@ globalThis.fetch=async(url,opts)=>{const uri=new URL(url),host=uri.hostname,body
  if(host==="api.exa.ai"){exaCalls++;searches.push(body.query);assert.equal(body.numResults,10);return new Response(JSON.stringify({results:[...Array.from({length:5},(_,j)=>({title:"Verified test excerpt "+j,url:"https://example.org/"+exaCalls+"/"+j,highlights:["Test Cooperative pooled its cold storage facilities to reduce overhead. Synthetic test fixture."]})),{title:"Duplicate",url:"https://example.org/common?utm_source=x",highlights:["Test Cooperative pooled its cold storage facilities. Duplicate fixture."]}]}))}
  if(host==="api.openalex.org")return new Response(JSON.stringify({results:[{display_name:"Study",publication_year:2024,id:"https://openalex.org/W1",abstract_inverted_index:{"Evidence":[0],"from":[1],"abstract":[2]}}]}));
  if(host==="api.gdeltproject.org")return new Response(JSON.stringify({articles:[{title:"News",url:"https://example.org/news"}]}));
+ if(host==="api.tavily.com"&&uri.pathname==="/extract")return Response.json({results:body.urls.map(url=>({url,raw_content:"Test Cooperative pooled its cold storage facilities to reduce overhead. The facilities were consolidated after a documented board decision. This synthetic test excerpt provides additional implementation detail for verification."}))});
  if(host==="api.tavily.com")return new Response(JSON.stringify({results:[{title:"Alternative search",url:"https://example.org/tavily",content:"Test Cooperative pooled its cold storage facilities. Alternate fixture."}]}));
  if(host==="google.serper.dev")return new Response(JSON.stringify({organic:[{title:"Discovery only",link:"https://example.org/unread"},{title:"Serper candidate",link:"https://example.org/serper",snippet:"Test Cooperative pooled its cold storage facilities."}]}));
  if(host==="archive.org")return new Response(JSON.stringify({archived_snapshots:{}}));
@@ -65,7 +66,7 @@ try{
   globalThis.fetch=async(url,opts)=>{
    const u=new URL(url);
    if(u.hostname==="api.exa.ai"){failed++;return new Response("{}",{status:429})}
-   if(["api.tavily.com","google.serper.dev"].includes(u.hostname))alternativeQueries.push(JSON.parse(opts.body).query||JSON.parse(opts.body).q);
+   if(["api.tavily.com","google.serper.dev"].includes(u.hostname)&&u.pathname==="/search")alternativeQueries.push(JSON.parse(opts.body).query||JSON.parse(opts.body).q);
    return healthy(url,opts);
   };
   const resp=await post({...investigation,problem:"Evaluate distributed cold storage decision"});
@@ -73,6 +74,8 @@ try{
   assert.equal(failed,1);assert.equal(exaCalls,before);assert.equal(extractCalls,reads);
   assert.ok(new Set(alternativeQueries).size>=4);
   assert.ok(routed.activity.some(a=>a.provider==="exa"&&a.reason==="HTTP 429"));
+  assert.ok(routed.activity.some(a=>a.provider==="tavily_extract"&&a.status==="ok"));
+  assert.ok(routed.candidates.some(c=>c.provider==="Tavily document extraction"&&c.excerpt.includes("documented board decision")));
   globalThis.fetch=healthy;
   console.log("PASS: failed Exa probe reroutes all remaining angles without extraction retry.");
  }
