@@ -317,3 +317,14 @@ if(plan.risks.length!==3||!v.constraint_checks.join(" ").includes("300 billion")
  assert.match(uiContext.decisionView(d),/2 limits to review/);
  console.log("PASS: five grouped pasted questions, undated titles, actionable limits and readable export.");
 }
+{
+ const units=["The platform must not reveal customer names before an offer is accepted.","Participants must work within realistic constraints.\nGuiding Questions\n1. How should offers be matched?\n2. How should identities be protected?"].map((text,i)=>({id:"D"+i,file:"freight.pdf",label:"Page "+(i+1),text}));
+ const idx=audit.caseIndex({brief:{mode:"solve",problem:"Analyse the submitted case or solution"},document:{units}});
+ assert.equal(idx.questions.length,2);
+ assert.equal(idx.constraints.length,1);
+ assert.equal(idx.constraints[0].page,"Page 1");
+ const v={executive_recommendation:{observation:"Use anonymous offers."},answers:[]};
+ audit.verifyDraft({checks:[{constraint:"K1",proposed:"A1",limit:"A1"}]},v,idx);
+ assert.match(v.constraint_checks[0],/reveal customer names.*Unverified.*document compliance/);
+ console.log("PASS: nonnumeric confidentiality rules retain page attribution and require review.");
+}

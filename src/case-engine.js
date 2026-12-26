@@ -102,6 +102,7 @@ function caseIndex(d,sources=[],today=new Date().toISOString().slice(0,10)){
    const t=line.replace(/^(?:\d{1,2}|[a-z])[.)]\s+|^[•●▪]\s*/i,"");
    if(t.endsWith("?")||/^(?:compare|test|evaluate|recommend|quantify|calculate|assess|explain|estimate|justify|design|identify|propose|determine|analyse|analyze)\b/i.test(t))add(loose,t,u,"Q");
    if(/\b(?:must not|shall not|not exceed|no more than|no less than|at most|cap(?:ped)?|ceiling|floor|maximum|minimum|budget|cumulative|must be at least|must remain|cannot exceed|at least|up to)\b/i.test(t)&&/\d/.test(t)&&!t.includes("?")&&!/\b(?:expect|forecast|surveyed)\b/i.test(t))add(constraints,t,u,"K");
+   if(!/\d/.test(t)&&!t.includes("?")&&/\b(?:must (?:not|never|only|remain|keep|obtain|comply|preserve|protect|maintain|ensure|use|retain)|shall (?:not|never|only)|(?:is|are) (?:forbidden|prohibited|mandatory|required by law)|may not (?:share|reveal|disclose|use|sell|publish))\b/i.test(t)&&!/\b(?:your answer|your response|the submission|participants|the presentation)\b/i.test(t))add(constraints,t,u,"K");
    if(/\bas of\b/i.test(t))dates.push(...t.match(datePattern)||[]);
   }
  }
@@ -221,6 +222,7 @@ function verifyDraft(raw,v,index){
   const checks=arr(raw.checks).filter(c=>c.constraint===k.id),c=checks[0];
   const limit=values.get(c?.limit),proposal=values.get(c?.proposed);
   const fail=msg=>{flags.push(k.id+" "+msg);return k.text+" - "+msg};
+  if(!/\d/.test(k.text))return fail("Unverified. Check the proposed steps against this rule and document compliance before proceeding.");
   const matches=index.facts.filter(f=>f.source===k.source&&f.unit!=="year"&&f.unit!=="unknown"&&
     sameLine(f,k.text)&&[...k.text.matchAll(/[+-]?\d[\d,]*(?:\.\d+)?/g)].some(m=>Number(m[0].replaceAll(",",""))===f.value));
   if(checks.length!==1||matches.length!==1||matches[0]!==limit||!proposal||!used.has(proposal.id)||proposal.id===limit.id)return fail("Unverified. Specify the binding limit and proposed action.");
