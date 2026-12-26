@@ -34,6 +34,33 @@ function lines(s){
  return ["Cart profit = "+s.cups+" × 30 × ("+money(s.p)+" − "+money(s.v)+") − "+money(s.f)+" = "+money(calc(s).a),
  "Café profit = ("+s.cups+" + "+s.extra+") × 30 × ("+money(s.q)+" − "+money(s.w)+") − "+money(s.g)+" − "+money(s.rent)+" = "+money(calc(s).b)];
 }
+
+// Sample records are intentionally synthetic. Each empty truck may carry one shipment.
+const trucks=[
+ ["T1","Pune → Mumbai",8,8],["T2","Pune → Mumbai",4,10],
+ ["T3","Nashik → Pune",10,9],["T4","Nashik → Pune",5,11],
+ ["T5","Mumbai → Surat",6,8],["T6","Mumbai → Surat",6,9]
+];
+const shipments=[
+ ["S1","Pune → Mumbai",3,11],["S2","Pune → Mumbai",7,9],
+ ["S3","Nashik → Pune",4,12],["S4","Nashik → Pune",9,10],
+ ["S5","Mumbai → Surat",5,9],["S6","Mumbai → Surat",5,11]
+];
+function matchFreight(delay=0,reserve=0,ts=trucks,ss=shipments){
+ const compatible=(t,s)=>t[1]===s[1]&&t[2]*(100-reserve)>=s[2]*100&&t[3]+delay<=s[3];
+ const candidates=ss.map(s=>ts.map((t,i)=>compatible(t,s)?i:-1).filter(i=>i>=0));
+ const greedy=Array(ts.length).fill(-1),optimal=Array(ts.length).fill(-1);
+ candidates.forEach((cs,s)=>{const t=cs.find(i=>greedy[i]===-1);if(t!==undefined)greedy[t]=s});
+ function augment(s,seen){
+  for(const t of candidates[s]){
+   if(seen.has(t))continue;seen.add(t);
+   if(optimal[t]===-1||augment(optimal[t],seen)){optimal[t]=s;return true}
+  }return false;
+ }
+ candidates.forEach((_,s)=>augment(s,new Set()));
+ return {greedy,optimal,candidates,g:greedy.filter(i=>i>=0).length,o:optimal.filter(i=>i>=0).length};
+}
+
 function plot(r){
  const W=Math.max(235,$("plot").clientWidth),H=W<430?200:228,L=53,R=W-15,T=35,B=H-27;
  const X=x=>L+(x-20)*(R-L)/280;
@@ -113,6 +140,37 @@ $("download").onclick=()=>{
  const body=["Casepeak — Cart or café?","Illustrative scenario · Pune · INR · 30 days",...lines(d),summary(r),threshold(r),$("objection").textContent,$("working").nextElementSibling.textContent,...(saved?["Saved baseline",...lines(saved),summary(calc(saved))]:[])];
  a.href=URL.createObjectURL(new Blob([body.join("\n\n")],{type:"text/plain;charset=utf-8"}));a.download="Casepeak-decision.txt";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 };
-$("research").onclick=()=>window.open("https://praxis-intelligence.gargnipun1606.workers.dev/#lab="+fields.map(([k])=>d[k]).join(","),"_blank","noopener");
+$("research").onclick=()=>window.open("/#lab="+fields.map(([k])=>d[k]).join(","),"_blank","noopener");
 window.addEventListener("resize",()=>plot(calc(d)));render();
 
+
+function renderFreight(){
+ const delay=Number($("delay").value),reserve=Number($("reserveCapacity").value);
+ const r=matchFreight(delay,reserve);
+ $("delayOut").textContent=delay+" h";$("reserveOut").textContent=reserve+"%";
+ $("greedyTotal").textContent=r.g+"/"+shipments.length;$("optimalTotal").textContent=r.o+"/"+shipments.length;$("matchGain").textContent="+"+(r.o-r.g);
+ const cell=(i)=>'<div class="match-cell '+(i>=0?'good':'open')+'">'+(i>=0?shipments[i][0]+' · '+shipments[i][2]+' t':'Unmatched')+'</div>';
+ $("matchRows").innerHTML='<div class="match-row match-head"><span>Truck / route</span><span>First-come</span><span>Optimised</span></div>'+trucks.map((t,i)=>'<div class="match-row"><div><strong>'+t[0]+' · '+t[2]+' t</strong><small>'+t[1]+'</small></div>'+cell(r.greedy[i])+cell(r.optimal[i])+'</div>').join("");
+ const unmatch=shipments.filter((_,i)=>!r.optimal.includes(i));
+ const impossible=unmatch.filter(s=>!r.candidates[shipments.indexOf(s)].length);
+ $("freightVerdict").innerHTML='<div class="freight-call"><b>'+ (r.o>r.g?'Optimisation recovers '+(r.o-r.g)+' extra '+(r.o-r.g===1?'match.':'matches.'):'Both strategies match the same number of shipments.')+'</b><p>'+ (unmatch.length?'Under these conditions, '+unmatch.length+' shipment'+(unmatch.length===1?' remains':'s remain')+' unmatched. '+(impossible.length?impossible.map(s=>s[0]).join(', ')+' cannot meet the listed constraints.':'The remaining demand competes for compatible trucks.'):'All six shipments can be matched under the stated assumptions.')+'</p></div>';
+ return r;
+}
+function table(rows,headers){return '<table class="freight-table"><thead><tr>'+headers.map(h=>'<th>'+h+'</th>').join("")+'</tr></thead><tbody>'+rows.map(t=>'<tr>'+t.map(v=>'<td>'+v+'</td>').join("")+'</tr>').join("")+'</tbody></table>'}
+$("freightRecords").innerHTML='<h3>Trucks</h3>'+table(trucks,["Truck","Route","Capacity (tonnes)","Ready hour"])+ '<h3>Shipments</h3>'+table(shipments,["Load","Route","Weight (tonnes)","Latest pickup hour"]);
+$("delay").oninput=$("reserveCapacity").oninput=renderFreight;
+$("freightReset").onclick=()=>{$("delay").value=0;$("reserveCapacity").value=0;renderFreight()};
+$("freightShock").onclick=()=>{$("delay").value=2;$("reserveCapacity").value=0;renderFreight()};
+$("freightReserve").onclick=()=>{$("reserveCapacity").value=20;$("delay").value=0;renderFreight()};
+$("freightExport").onclick=()=>{
+ const r=renderFreight(),a=document.createElement("a"),lines=["Casepeak — Freight matching","Synthetic records, illustrative scenario. One shipment per truck.","Delay: "+$("delay").value+" hours; capacity reserve: "+$("reserveCapacity").value+"%.","First-come: "+r.g+" of "+shipments.length+"; optimised: "+r.o+" of "+shipments.length,...trucks.map((t,i)=>t[0]+": first-come "+(shipments[r.greedy[i]]?.[0]||"unmatched")+"; optimised "+(shipments[r.optimal[i]]?.[0]||"unmatched")),"Truck records: "+JSON.stringify(trucks),"Shipment records: "+JSON.stringify(shipments),"Maximises number of compatible matches only. No actual savings or demand forecast."];
+ a.href=URL.createObjectURL(new Blob([lines.join("\n")],{type:"text/plain;charset=utf-8"}));a.download="Casepeak-freight-brief.txt";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+function chooseCase(freight){
+ $("caseCafe").setAttribute("aria-pressed",String(!freight));$("caseFreight").setAttribute("aria-pressed",String(freight));
+ $("cafeCase").hidden=freight;$("freightCase").hidden=!freight;$("pitch").hidden=freight;
+ if(freight)renderFreight();else render();
+ window.scrollTo(0,0);
+}
+$("caseCafe").onclick=()=>chooseCase(false);$("caseFreight").onclick=()=>chooseCase(true);
+if(location.hash==="#freight")chooseCase(true);

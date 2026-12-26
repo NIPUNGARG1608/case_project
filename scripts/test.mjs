@@ -210,7 +210,7 @@ console.log("PASS: scales, percentages, gaps, cumulative limits, date screening,
 assert.equal(new Script("peakMargin(200)").runInContext(uiContext),0);
 assert.equal(new Script("peakMargin(240)").runInContext(uiContext),12000);
 assert.equal(new Script("peakMargin(0)").runInContext(uiContext),-60000);
-assert.match(home,/Try demo/);
+assert.match(home,/Decision Lab/);
 console.log("PASS: Casepeak demo loss, break-even and profit.");
 
 assert.equal((await call("/showcase")).status,200);
@@ -221,7 +221,19 @@ assert.equal(model.calc(model.initial).diff,7000);
 assert.equal(model.calc({...model.initial,cups:90,extra:15}).diff,-33500);
 assert.equal(model.calc({...model.initial,q:120}).cross,null);
 assert.ok(model.calc(model.initial,112).diff<0&&model.calc(model.initial,113).diff>0);
-console.log("Decision Lab verified");
+const freightModel=new Script(labCode.split("function plot(")[0]+";({matchFreight,trucks,shipments})").runInNewContext();
+const match=freightModel.matchFreight();
+assert.equal(match.g,4);assert.equal(match.o,6);
+for(let delay=0;delay<=4;delay++)for(let reserve=0;reserve<=40;reserve+=5){
+ const r=freightModel.matchFreight(delay,reserve);
+ assert.ok(r.o>=r.g&&r.o<=6);
+ const active=r.optimal.filter(i=>i>=0);
+ assert.equal(new Set(active).size,active.length);
+ r.optimal.forEach((s,t)=>{if(s>=0)assert.ok(r.candidates[s].includes(t))});
+}
+assert.ok(freightModel.matchFreight(2,0).o<6);
+assert.ok(freightModel.matchFreight(0,20).o<6);
+console.log("Decision Lab verified — financial and constrained freight matching.");
 {
  let primary=0,backup=0;
  globalThis.fetch=async()=>{primary++;return new Response("{}",{status:429})};
