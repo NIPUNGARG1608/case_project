@@ -177,6 +177,27 @@ console.log("PASS: one timed retry resumes a throttled document from the signed 
 
 const audit=createContext({});
 new Script(readFileSync(new URL("../src/investigate.js",import.meta.url),"utf8")+"\n"+readFileSync(new URL("../src/case-engine.js",import.meta.url),"utf8")).runInContext(audit);
+{
+ const payloads=[];
+ audit.URL=URL;audit.AbortSignal=AbortSignal;audit.reserve=async()=>true;
+ audit.retrieve=async u=>{payloads.push(["openalex",u.searchParams.get("filter")]);return {results:[]}};
+ audit.fetch=async(u,o)=>{payloads.push([new URL(u).hostname,JSON.parse(o.body)]);return Response.json({results:[],organic:[]})};
+ await audit.exaEvidence({},"historic merger","2019-04-24");
+ await audit.alternativeEvidence({},"tavily","historic merger","2019-04-24");
+ await audit.alternativeEvidence({},"serper","historic merger","2019-04-24");
+ await audit.scholarlyEvidence({},"historic merger","2019-04-24");
+ assert.equal(payloads[0][1].endPublishedDate,"2019-04-24T23:59:59.999Z");
+ assert.equal(payloads[1][1].end_date,"2019-04-24");assert.equal(payloads[1][1].include_published_date,true);assert.equal(payloads[1][1].filter_by_published_date,true);
+ assert.match(payloads[2][1].q,/before:2019-04-25/);assert.equal(payloads[3][1],"to_publication_date:2019-04-24");
+ const question={id:"Q1",text:"Identify comparable merger decisions before the cutoff."};
+ const verified={answers:[{answer:"The initial case is its own comparator.",evidence:[],unresolved:false}],flags:[]};
+ audit.checkPrecedentAnswers(verified,{questions:[question],eligible:[]},{cases:[]});
+ assert.equal(verified.answers[0].unresolved,true);
+ const supported={answers:[{answer:"Another merger decision.",evidence:["S1"],unresolved:false}],flags:[]};
+ audit.checkPrecedentAnswers(supported,{questions:[question],eligible:[{id:"S1"}]},{cases:[{evidence:["S1"]}]});
+ assert.equal(supported.answers[0].unresolved,false);
+ console.log("PASS: historical date filters reach all four search providers; precedent answer requires independent eligible evidence.");
+}
 const fixture={brief:{problem:"Advise the committee"},document:{units:[{id:"D1",text:"RBI repo rate 5.5%. Reserve cover must not fall below 9 months. Guiding Questions\n1. Follow the Fed?\n• Test the hypothesis.\n2. 2022 versus 2026\n• Compare."}]}};
 audit.fixture=fixture;
 const material=audit.originalMaterial(fixture);
