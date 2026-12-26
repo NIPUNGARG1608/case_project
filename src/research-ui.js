@@ -179,7 +179,7 @@ function evidenceSummary(v){
  if(Number.isInteger(v.eligibleCount))labels.push(v.eligibleCount+" eligible by date");
  labels.push((v.cited||0)+" cited");
  if(v.decisionDate)labels.push("Cutoff "+v.decisionDate);
- if(open)labels.push(open+" limits to review");
+ if(open)labels.push(open===1?"1 limit to review":open+" limits to review");
  return labels.join(" / ");
 }
 function memoText(d){
