@@ -352,3 +352,22 @@ if(plan.risks.length!==3||!v.constraint_checks.join(" ").includes("300 billion")
  assert.match(uiContext.validationView([{limitation:"Check adoption."},{limitation:"Check adoption!"}]),/Questions 1, 2/);
  console.log("PASS: repeated verification needs grouped without discarding distinct checks.");
 }
+
+{
+ let calls=0,allowSecond=false;
+ const reviewEnv={GROQ_API_KEY:"",AI:{run:async(model,req)=>{
+  calls++;const {units}=JSON.parse(req.messages[1].content);
+  if(calls===2&&!allowSecond)return {response:{reviewed:units.map(u=>u.id),findings:[{document:units[0].id,quote:"Invented quote from another deck",category:"logic",severity:"high",finding:"Fake",improvement:"Fake"}]}};
+  return {response:{reviewed:units.map(u=>u.id),findings:[{document:units[0].id,quote:units[0].text.slice(0,40),category:"evidence",severity:"high",finding:"The demand forecast is not linked to observed demand.",improvement:"Supply paid pilot conversion data and record the sample."}]}};
+ }}};
+ const base={mode:"review",action:"deck-review",documents:[{name:"demo.pptx",format:"pptx",units:[{label:"Slide 1",text:"We expect a large number of paying users. "+"A".repeat(3600)},{label:"Slide 2",text:"The adoption estimate comes from interest. "+"B".repeat(3600)}]}]};
+ const first=await (await post(base,cookie,reviewEnv)).json();
+ assert.equal(first.deckReview.done,1);assert.equal(first.deckReview.total,2);assert.equal(first.deckReview.findings.length,1);assert.equal(first.coverage.sources,0);
+ const paused=await (await post({previous:first,action:"deck-review"},cookie,reviewEnv)).json();
+ assert.equal(paused.deckReview.done,1);assert.equal(paused.deckReview.findings.length,1);assert.match(paused.deckReview.issue,/Resume review/);
+ allowSecond=true;
+ const done=await (await post({previous:paused,action:"deck-review"},cookie,reviewEnv)).json();
+ assert.equal(done.deckReview.done,2);assert.equal(done.deckReview.findings.length,2);assert.equal(done.deckReview.issue,"");assert.equal(calls,3);
+ assert.match(uiContext.deckReviewView(done),/Review complete/);assert.match(uiContext.deckReviewView(done),/demo.pptx \/ Slide 1/);assert.match(uiContext.memoText(done),/Submission review/);
+ console.log("PASS: direct deck review needs no web search, rejects fabricated quotes, resumes and exports verified slide references.");
+}

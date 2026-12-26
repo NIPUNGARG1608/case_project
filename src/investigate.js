@@ -286,13 +286,18 @@ async function investigate(request,env,u,user){
  if(!sameOrigin(request,u))return json({error:"Cross-origin research requests are not permitted."},403);
  const text=await request.text();if(text.length>MAX_STATE)return json({error:"This research session exceeds its temporary document budget. Export the brief and start a narrower investigation."},413);
  let body;try{body=JSON.parse(text)}catch{return json({error:"Invalid research brief."},400)}
- if(!["exa","tavily","serper","brave"].some(p=>providers[p].ready(env)))return json({error:"Live web search is paused. Configure a search provider and a positive request limit."},503);
- if(!providers.groq.ready(env)&&!backupReady(env))return json({error:"Analysis is temporarily unavailable. Please try again later."},503);
+ const directReview=body?.action==="deck-review";
+ if(!directReview&&!["exa","tavily","serper","brave"].some(p=>providers[p].ready(env)))return json({error:"Live web search is paused. Configure a search provider and a positive request limit."},503);
+ if(!directReview&&!providers.groq.ready(env)&&!backupReady(env))return json({error:"Analysis is temporarily unavailable. Please try again later."},503);
  let d;
- if(body?.previous){d=await unseal(body.previous,env,user);if(!d)return json({error:"This session expired or could not be verified. Choose Edit current inputs and analyse again. Your attachment stays in this tab."},400);if(!d.coverage?.canContinue&&!["decision","plan"].includes(body.action))return json({error:d.coverage?.stopReason||"No additional evidence to analyse."},409);d.errors=[];d.retryAfter=0;
+ if(body?.previous){d=await unseal(body.previous,env,user);if(!d)return json({error:"This session expired or could not be verified. Choose Edit current inputs and analyse again. Your attachment stays in this tab."},400);if(!d.coverage?.canContinue&&!["decision","plan","deck-review"].includes(body.action))return json({error:d.coverage?.stopReason||"No additional evidence to analyse."},409);d.errors=[];d.retryAfter=0;
   if(d.researchVersion!==RESEARCH_VERSION)return json({error:"This report uses an older verification format. Start a fresh case."},409);
  }
  else{const problem=txt(body?.problem,6000),recommendation=txt(body?.recommendation,3000),region=txt(body?.region,140),period=txt(body?.period,140),mode=["solve","review","precedents"].includes(body?.mode)?body.mode:"precedents";let document;try{document=normalizeDocuments(body?.documents)}catch(e){return json({error:e.message},400)}if(problem.length<12&&!document.chars&&recommendation.length<12)return json({error:"Describe the case or attach a document with selectable text."},400);if(mode==="review"&&!document.chars&&recommendation.length<12&&problem.length<12)return json({error:"Attach the existing solution or paste it for review."},400);d={researchVersion:RESEARCH_VERSION,scopeTerms:[],brief:{problem:problem||"Analyse the submitted case or solution",recommendation,region,period,mode},document,reading:document.chars?{total:documentChunks(document).length,done:0,notes:[]}:null,decision:null,mechanism:"",scholarQuery:"",newsQuery:"",queries:[],activity:[],candidates:[],sources:[],report:null,errors:[],pendingIds:[],rounds:0,analysisRounds:0,noNewRounds:0,lastDiscovery:0,retryAfter:0};}
+ if(directReview){
+   if(d.brief.mode!=="review")return json({error:"Choose Review a solution before starting a deck review."},400);
+   await advanceDeckReview(d,env);updateCoverage(d);return json(await seal(d,env,user));
+ }
  if(d.reading&&d.reading.done<d.reading.total){
    await advanceDocument(d,env);
    if(d.retryAfter&&backupReady(env)&&d.brief.mode==="solve"&&d.document.chars<=20000){
