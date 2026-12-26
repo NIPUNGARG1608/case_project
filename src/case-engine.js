@@ -38,6 +38,10 @@ function operate(op,a,b,to){
 }
 function dateBounds(s){
  const v=(s||"").trim();
+ // Tavily returns standard RFC 1123 publication timestamps. Accept only a
+ // complete, valid UTC timestamp; never convert relative snippets like "7 years ago".
+ const rfc=v.match(/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) ([A-Za-z]{3}) (\d{4}) \d{2}:\d{2}:\d{2} GMT$/);
+ if(rfc&&Number.isFinite(Date.parse(v))){const day=new Date(v).toISOString().slice(0,10);return Number(day.slice(-2))===Number(rfc[1])?[day,day]:null;}
  if(/^\d{4}$/.test(v))return [v+"-01-01",v+"-12-31"];
  const month=v.match(/^([A-Za-z]+)\s+(\d{4})$/);
  if(month&&Number.isFinite(Date.parse("1 "+v+" UTC"))){
@@ -101,7 +105,9 @@ function caseIndex(d,sources=[],today=new Date().toISOString().slice(0,10)){
   for(const line of lines(u.text)){
    const t=line.replace(/^(?:\d{1,2}|[a-z])[.)]\s+|^[•●▪]\s*/i,"");
    if(t.endsWith("?")||/^(?:compare|test|evaluate|recommend|quantify|calculate|assess|explain|estimate|justify|design|identify|propose|determine|analyse|analyze)\b/i.test(t))add(loose,t,u,"Q");
-   if(/\b(?:must not|shall not|not exceed|no more than|no less than|at most|cap(?:ped)?|ceiling|floor|maximum|minimum|budget|cumulative|must be at least|must remain|cannot exceed|at least|up to)\b/i.test(t)&&/\d/.test(t)&&!t.includes("?")&&!/\b(?:expect|forecast|surveyed)\b/i.test(t))add(constraints,t,u,"K");
+   const quantitativeRule=/\b(?:must not|shall not|not exceed|no more than|no less than|at most|cap(?:ped)?|ceiling|floor|maximum|minimum|budget|cumulative|must be at least|must remain|cannot exceed|at least|up to)\b/i.test(t);
+   const descriptiveRange=/\b(?:was|were|had|recorded|observed|measured|reported|fell|rose|increased|decreased|reduced)\b/i.test(t)&&!/\b(?:must|shall|may not|cannot|limit|budget|cap|ceiling|floor|allowed|permitted|required|constraint|cumulative)\b/i.test(t);
+   if(quantitativeRule&&!descriptiveRange&&/\d/.test(t)&&!t.includes("?")&&!/\b(?:expect|forecast|surveyed)\b/i.test(t))add(constraints,t,u,"K");
    if(!/\d/.test(t)&&!t.includes("?")&&/\b(?:must (?:not|never|only|remain|keep|obtain|comply|preserve|protect|maintain|ensure|use|retain)|shall (?:not|never|only)|(?:is|are) (?:forbidden|prohibited|mandatory|required by law)|may not (?:share|reveal|disclose|use|sell|publish))\b/i.test(t)&&!/\b(?:your answer|your response|the submission|participants|the presentation)\b/i.test(t))add(constraints,t,u,"K");
    if(/\bas of\b/i.test(t))dates.push(...t.match(datePattern)||[]);
   }
@@ -406,11 +412,14 @@ function fillPayback(v,index){
 }
 
 function checkPrecedentAnswers(v,index,report){
+ v.researchNeeded=[];
  const eligible=new Set(arr(index.eligible).map(s=>s.id));
  const precedents=new Set(arr(report?.cases).flatMap(c=>arr(c.evidence)).filter(id=>eligible.has(id)));
  for(const [i,q] of index.questions.entries()){
   if(!/\b(?:identify|find|cite|provide|compare|name|give|show)\b[^?]{0,100}\b(?:precedents?|(?:comparable|analogous) (?:[a-z-]+ ){0,2}(?:cases|decisions|mergers|examples))\b/i.test(q.text))continue;
-  const a=v.answers[i];if(!a||a.unresolved)continue;
+  const a=v.answers[i];if(!a)continue;
+  if(!precedents.size)v.researchNeeded.push(q.text);
+  if(a.unresolved)continue;
   if(a.evidence.some(id=>precedents.has(id)))continue;
   v.answers[i]={question:q.text,unresolved:true,answer:"No independent comparable decision has been verified from date-eligible excerpts. The original case is not its own precedent.",reasoning:"",limitation:"Search for another named organisation, decision and documented action before the cutoff; read its original source.",documents:[],evidence:[]};
   v.flags.push("Missing, duplicate or incomplete answer for "+q.id+" - "+q.text);
@@ -557,6 +566,7 @@ async function completePartial(env,d){
  const eligible=caseIndex(d,d.sources.filter(x=>x.analyzed)).eligible;
  const input={original_material:originalMaterial(d),excerpts:eligible};
  const before=v.answers.filter(a=>a.unresolved).length;
+ if(before&&v.answers.filter(a=>a.unresolved).every(a=>arr(v.researchNeeded).includes(a.question)))return;
  await repairTasks(env,input,index,v,v);
  checkPrecedentAnswers(v,{...index,eligible},d.report);
  const after=v.answers.filter(a=>a.unresolved).length;
@@ -592,7 +602,10 @@ function enrichDraft(v){
   }
  }
  const lead=accepted.slice(0,3).map(a=>a.answer.split(/(?<=[.!?])\s+/)[0].replace(/([^.!?])$/,"$1.")).join(" ");
- if(!v.executive_recommendation.observation||v.executive_recommendation.observation===insufficient||v.executive_recommendation.observation.length<12)v.executive_recommendation={observation:lead,basis:"proposal",documents:cite("documents"),evidence:cite("evidence")};
+ const action=accepted.find(a=>/^(?:recommend|should|advise|propose|decide|would you)\b/i.test(a.question));
+ const headline=v.executive_recommendation.observation||"";
+ if(action&&(!/[.!?]$/.test(headline)||!(/\b(?:should|recommend|propose|adopt|retain|reject|implement|approve|invest|choose|prioriti[sz]e|launch|scale|modify|prohibit|hold|raise|lower|reduce|increase|pursue|use|avoid|defer)\b/i.test(headline))))v.executive_recommendation={observation:action.answer,basis:"proposal",documents:action.documents,evidence:action.evidence};
+ else if(!headline||headline===insufficient||headline.length<12)v.executive_recommendation={observation:lead,basis:"proposal",documents:cite("documents"),evidence:cite("evidence")};
  v.cited=unique([v.executive_recommendation,...accepted].flatMap(a=>arr(a.evidence))).length;
  v.constraint_checks=checks.map((line,i)=>{
   if(!/ - Unverified(?:\. Specify the binding limit and proposed action\.|\. Check units, scope and direction of the rule\.| cumulative limit\. Establish prior actions, dates, amounts and the counting window\.)$/.test(line))return line;

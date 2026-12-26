@@ -240,6 +240,12 @@ assert.equal(audit.cumulativeLimit(50,null,25),"unverified");
  const a={answers:[{unresolved:true}],calculations:[],flags:[]};
  audit.fillPayback(a,ambiguous);assert.equal(a.answers[0].unresolved,true);
  assert.equal(audit.dateBounds("2026-02-30"),null);
+ assert.deepEqual([...audit.dateBounds("Tue, 01 Feb 2005 00:00:00 GMT")],["2005-02-01","2005-02-01"]);
+ assert.equal(audit.dateBounds("7 years ago"),null);
+ assert.ok(audit.fallbackScope({brief:{problem:"Retain congestion charging"}}).includes("congestion charging"));
+ const observed=audit.caseIndex({brief:{problem:"The increase was up to 5%, depending on location.\nSpending must not exceed 20 million USD.\nGuiding Questions\n1. Recommend whether to proceed."}});
+ assert.equal(observed.constraints.length,1);
+ assert.match(observed.constraints[0].text,/Spending/);
  console.log("PASS: deterministic payback, operational-only savings, ambiguity and invalid dates.");
 }
 const ledger=audit.caseIndex({brief:{problem:"Decision date: 2026-12-04"},document:{units:[{id:"D1",label:"Page 4",text:"Raised by 25 bp in October 2026.\nCumulative cap 50 bp.\nHow should we respond?\nCompare options."}]}},[{id:"S1",date:"2026-12-09",analyzed:true,excerpt:"Later evidence"}],"2026-12-22");

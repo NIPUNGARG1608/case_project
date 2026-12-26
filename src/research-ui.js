@@ -132,6 +132,7 @@ function caseNotices(d){
  
  if(issues.some(x=>x.startsWith("Focused precedent")))notes.push("The additional comparison pass is incomplete.");
  if(d.activity?.some(a=>a.status==="unavailable"))notes.push("Some searches were unavailable. See the research trail for coverage.");
+ if(list(d.decision?.researchNeeded).length)notes.push("Independent precedent evidence is missing. Search deeper, then refresh the recommendation; rewriting the same sources would not verify the answer.");
  return notes;
 }
 function deckReviewView(d){
@@ -207,7 +208,7 @@ async function requestRound(body){
 }
 async function readAndSearch(){let d=researchState.data;if(d.deckReview){await runDeckReview();return;}while(d.reading&&d.reading.done<d.reading.total){if(d.errors?.length)return;let prev=d.reading.done;researchState.status="Reading material: part "+(prev+1)+" of "+d.reading.total;showResearch(true);d=researchState.data=await requestRound({previous:d});if(d.reading.done===prev)return}if(!d.rounds&&!d.errors?.length){researchState.status="Searching for comparable decisions and evidence";showResearch(true);d=researchState.data=await requestRound({previous:d});}if(d.coverage.sources&&d.brief.mode!=="precedents"&&!d.pendingIds?.length&&(!d.errors?.length||d.coverage.sources>0)&&!d.retryAfter){researchState.status="Checking the recommendation against your brief";showResearch(true);researchState.data=await requestRound({previous:d,action:"decision"});
  const first=researchState.data;
- if(first.decision?.answers?.some(a=>a.unresolved)&&!first.retryAfter){
+ if(first.decision?.answers?.some(a=>a.unresolved&&!list(first.decision.researchNeeded).includes(a.question))&&!first.retryAfter){
   researchState.status="Completing unanswered questions. Your checked answers are saved.";showResearch(true);
   researchState.data=await requestRound({previous:first,action:"decision"});
  }
@@ -279,3 +280,4 @@ function memoText(d){
  return out.join("\n\n");
 }
 function exportInvestigation(){const d=researchState.data;if(!d)return;const url=URL.createObjectURL(new Blob([memoText(d)],{type:"text/markdown;charset=utf-8"})),a=document.createElement("a");a.href=url;a.download=d.deckReview?"casepeak-deck-review.md":"casepeak-case-brief.md";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+

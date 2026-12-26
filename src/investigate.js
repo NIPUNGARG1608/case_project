@@ -105,6 +105,7 @@ async function primaryInference(env,system,input,name,schema,maxTokens,model="op
 }
 function candidate(x,provider,query,kind="web excerpt"){
  const url=publicUrl(x.url),title=txt(x.title,260);if(!url||!title)return null;
+ try{const u=new URL(url);if(/(^|\.)google\.[a-z.]+$/i.test(u.hostname)&&["/goto","/url"].includes(u.pathname))return null;}catch{return null}
  return{title,url,key:urlkey(url),date:txt(String(x.date||""),40),excerpt:txt(x.excerpt,EXCERPT_SIZE),provider,query,kind};
 }
 async function exaEvidence(env,q,cutoff=""){
@@ -214,18 +215,24 @@ function selectBatch(d){
  if(d.pendingIds?.length)return d.sources.filter(s=>d.pendingIds.includes(s.id));
  const known=new Set(d.sources.map(s=>ckey(s))),available=d.candidates.filter(c=>c.excerpt&&!known.has(ckey(c)));
  // Mix newly discovered documents with the previous backlog; include scholarly abstracts in the mix.
- const terms=arr(d.scopeTerms).map(x=>qkey(x)).filter(x=>x.length>=4);
+ const terms=unique([...arr(d.scopeTerms).map(x=>qkey(x)),...(!arr(d.scopeTerms).length?fallbackScope(d):[])]).filter(x=>x.length>=4);
  const cutoff=d.brief.mode==="solve"?caseIndex(d).decisionDate:"";
- const rank=c=>{const title=qkey(c.title),excerpt=qkey(c.excerpt),pub=dateBounds(c.date)||dateBounds(c.date?.split("T")[0]);return terms.reduce((score,t)=>score+(title.includes(t)?5:0)+(excerpt.includes(t)?2:0),0)+(c.kind==="scholarly abstract"?-3:1)+(cutoff?(pub?pub[1]<=cutoff?18:-60:-8):0)};
+ const rank=c=>{const title=qkey(c.title),excerpt=qkey(c.excerpt),pub=dateBounds(c.date)||dateBounds(c.date?.split("T")[0]),match=terms.reduce((score,t)=>score+(title.includes(t)?(t.includes(" ")?12:5):0)+(excerpt.includes(t)?2:0),0);return match+(terms.length&&!match?-45:0)+(c.kind==="scholarly abstract"?-3:1)+(cutoff?(pub?pub[1]<=cutoff?18:-60:-8):0)};
  const scores=new Map(available.map(c=>[c,rank(c)]));const byScore=(a,b)=>scores.get(b)-scores.get(a);const latest=available.filter(x=>x.discoveredRound===d.rounds).sort(byScore),old=available.filter(x=>x.discoveredRound!==d.rounds).sort(byScore),ordered=[];
  const webCount=available.filter(x=>x.kind!=="scholarly abstract").length;
  const scholarlyCap=Math.max(3,BATCH_SIZE-webCount);
  const take=(x)=>{if(x&&!ordered.includes(x)&&ordered.length<BATCH_SIZE&&(x.kind!=="scholarly abstract"||ordered.filter(y=>y.kind==="scholarly abstract").length<scholarlyCap))ordered.push(x)};
  // Give response/outcome searches first access to the evidence batch, before broad incident coverage.
  for(const q of arr(d.priorityQueries).slice(0,2)){const hits=available.filter(x=>x.query===q).sort(byScore);take(hits[0]);take(hits[1]);}
- for(const provider of unique(available.map(x=>x.provider)))take(available.filter(x=>x.provider===provider).sort(byScore)[0]);
+ for(const provider of unique(available.map(x=>x.provider)))take(available.filter(x=>x.provider===provider&&scores.get(x)>0).sort(byScore)[0]);
  for(let i=0;i<Math.max(latest.length,old.length)&&ordered.length<BATCH_SIZE;i++){take(latest[i]);take(old[i])}
  const batch=ordered.map(x=>({...x,id:"S"+(d.sources.length+ordered.indexOf(x)+1),analyzed:false}));d.sources.push(...batch);d.pendingIds=batch.map(x=>x.id);return batch;
+}
+function fallbackScope(d){
+ const value=txt(d.mechanism||arr(d.reading?.notes).map(n=>n.decision).filter(Boolean)[0]||d.brief.problem,150);
+ const stop=new Set("analyse analyze advise recommend compare decide decision retain introduce assess evaluate estimate test should would could whether how what when where case solution problem need use using proposed proposal actual historical research evidence report".split(" "));
+ const words=qkey(value).split(" ").filter(w=>w.length>=4&&!stop.has(w)&&!/^\d+$/.test(w));
+ return unique([...words.slice(0,6),...words.slice(0,5).map((w,i)=>words[i+1]?w+" "+words[i+1]:"")]).slice(0,10);
 }
 function fallbackQueries(d){const base=txt(d.mechanism||arr(d.reading?.notes).map(n=>n.decision).filter(Boolean)[0]||d.brief.problem,125),region=txt(d.brief.region,35),period=txt(d.brief.period,30),context=[region,period].filter(Boolean).join(" ");return unique([`${base} ${context} historical case studies`,`${base} ${context} primary reports documented results`,`${base} ${context} failure counterexamples`,`${base} ${context} comparative empirical research`,...arr(d.report?.unknowns).slice(0,2).map(x=>txt(base+" "+x,180))]).map(q=>txt(q,180));}
 async function runDiscovery(d,env){
@@ -244,7 +251,7 @@ async function runDiscovery(d,env){
  for(let i=exaHealthy?1:0;i<initial.length;i++)enqueue(exaHealthy?"exa":alternatives[i%alternatives.length],initial[i]);
  for(const provider of alternatives)enqueue(provider,initial[provider==="serper"?Math.min(1,initial.length-1):0]);
  // Diverse scholarly evidence is not dependent on a web-search provider.
- const academic=d.rounds===1?(d.scholarQuery||txt(d.brief.problem,150)):txt(initial[0]||d.mechanism||d.brief.problem,150);
+ const academic=d.rounds===1?(d.scholarQuery||txt(fallbackScope(d).filter(t=>!t.includes(" ")).join(" ")+" empirical evaluation",150)):txt(initial[0]||d.mechanism||d.brief.problem,150);
  if(academic&&!d.activity.some(x=>x.provider==="openalex"&&qkey(x.query)===qkey(academic)&&x.status==="ok"))jobs.push(()=>record("openalex",academic,()=>scholarlyEvidence(env,academic,cutoff)));
  
  for(let i=0;i<jobs.length;i+=5)groups.push(...await Promise.all(jobs.slice(i,i+5).map(f=>f())));
